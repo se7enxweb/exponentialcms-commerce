@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { ExponentialApiError, type Problem } from '@exponentialcms/api';
 import { createMockServer, DEFAULT_USERS, mockSite, type MockServer } from '@exponentialcms/mock';
-import { BasketGoneError, CONTRACT_PIECES, CommerceError, KernelPieceMissingError, PriceChangedError, createCommerceClient, isBasketGone, toDecimal, type CommerceClient } from '../src/index.js';
+import { BASKET_GONE_CODES, BasketGoneError, CONTRACT_PIECES, CommerceError, KernelPieceMissingError, PriceChangedError, commerceErrorOf, createCommerceClient, isBasketGone, toDecimal, type CommerceClient } from '../src/index.js';
 import { createCommerceHandler, memoryBasketStore } from '../src/server.js';
 import { ACCOUNT, BASE } from './helpers.js';
 
@@ -218,12 +219,23 @@ test('contract: the BFF keeps the token on the server and maps the contract\'s p
   assert.deepEqual((await send('GET', '/basket')).json, { basket: null });
 });
 
-/** A small check of a value against a JSON Schema of the reference document (type, required, properties, oneOf, $ref). */
-function conforms(value: unknown, schema: Record<string, unknown>, components: Record<string, Record<string, unknown>>, path = '$'): string[] {
+type Schema = Record<string, unknown>;
+
+/**
+ * A check of a value against a JSON Schema of the reference document: type, enum, required, properties, items, oneOf,
+ * allOf and $ref. A problem's own `code` enum of an operation (allOf of Problem and the codes it names) is checked
+ * too, so a code the document does not name for that status fails.
+ */
+function conforms(value: unknown, schema: Schema, components: Record<string, Schema>, path = '$'): string[] {
   const ref = schema['$ref'];
-  if (typeof ref === 'string') return conforms(value, components[ref.replace('#/components/schemas/', '')] ?? {}, components, path);
-  const oneOf = schema['oneOf'] as Record<string, unknown>[] | undefined;
-  if (oneOf) return oneOf.some((s) => conforms(value, s, components, path).length === 0) ? [] : [`${path}: matches none of oneOf`];
+  if (typeof ref === 'string') {
+    const target = components[ref.replace('#/components/schemas/', '')];
+    return target ? conforms(value, target, components, path) : [`${path}: ${ref} is not in the reference document`];
+  }
+  const allOf = schema['allOf'] as Schema[] | undefined;
+  if (allOf) return allOf.flatMap((s) => conforms(value, s, components, path));
+  const oneOf = schema['oneOf'] as Schema[] | undefined;
+  if (oneOf) return oneOf.filter((s) => conforms(value, s, components, path).length === 0).length === 1 ? [] : [`${path}: does not match exactly one of oneOf`];
   const types = schema['type'] === undefined ? [] : ([] as string[]).concat(schema['type'] as string | string[]);
   const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value === 'number' ? (Number.isInteger(value) ? 'integer' : 'number') : typeof value;
   if (types.length && !types.includes(actual) && !(actual === 'integer' && types.includes('number'))) return [`${path}: ${actual} is not ${types.join('|')}`];
@@ -231,35 +243,54 @@ function conforms(value: unknown, schema: Record<string, unknown>, components: R
   if (Array.isArray(schema['enum']) && !(schema['enum'] as unknown[]).includes(value)) errors.push(`${path}: ${JSON.stringify(value)} not in enum`);
   if (actual === 'object' && value && typeof value === 'object') {
     for (const name of (schema['required'] as string[] | undefined) ?? []) if (!(name in value)) errors.push(`${path}.${name}: missing`);
-    const props = (schema['properties'] as Record<string, Record<string, unknown>> | undefined) ?? {};
+    const props = (schema['properties'] as Record<string, Schema> | undefined) ?? {};
     for (const [name, sub] of Object.entries(props)) if (name in value) errors.push(...conforms((value as Record<string, unknown>)[name], sub, components, `${path}.${name}`));
   }
-  if (actual === 'array' && schema['items']) (value as unknown[]).forEach((v, i) => errors.push(...conforms(v, schema['items'] as Record<string, unknown>, components, `${path}[${i}]`)));
+  if (actual === 'array' && schema['items']) (value as unknown[]).forEach((v, i) => errors.push(...conforms(v, schema['items'] as Schema, components, `${path}[${i}]`)));
   return errors;
 }
 
-test('contract: the mock answers the reference OpenAPI document of @exponentialcms/api, problems included', async () => {
+interface ReferenceResponse {
+  $ref?: string;
+  content?: Record<string, { schema: Schema }>;
+}
+
+interface ReferenceDocument {
+  paths: Record<string, Record<string, { responses: Record<string, ReferenceResponse> }>>;
+  components: { schemas: Record<string, Schema>; responses: Record<string, ReferenceResponse> };
+}
+
+test('contract: the mock answers the reference OpenAPI document of @exponentialcms/api exactly, problems included', async () => {
   const require = createRequire(import.meta.url);
-  const document = JSON.parse(readFileSync(require.resolve('@exponentialcms/api/reference.openapi.json'), 'utf8')) as {
-    paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema: Record<string, unknown> }>; $ref?: string }> }>>;
-    components: { schemas: Record<string, Record<string, unknown>> };
-  };
+  const document = JSON.parse(readFileSync(require.resolve('@exponentialcms/api/reference.openapi.json'), 'utf8')) as ReferenceDocument;
+  const commerceOperations = Object.entries(document.paths)
+    .filter(([template]) => template.startsWith('/commerce/') || template === '/commerce')
+    .flatMap(([template, operations]) => Object.keys(operations).filter((m) => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map((m) => `${m.toUpperCase()} ${template}`));
+  const checked = new Set<string>();
+  const codes = new Set<string>();
   const mock = contractMock();
   const check = async (method: string, path: string, template: string, body?: unknown, headers: Record<string, string> = {}): Promise<Record<string, unknown>> => {
     const response = await mock.fetch(`${BASE}/api/content/v1${path}`, { method, headers: { Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const json = (await response.json()) as Record<string, unknown>;
+    const label = `${method} ${path} (${response.status})`;
     const operation = document.paths[template]?.[method.toLowerCase()];
     assert.ok(operation, `${method} ${template} is in the reference document`);
-    // a success as the operation's schema; a refusal as a Problem. The kernel answers 409 and 422 the reference
-    // document of the commerce operations does not list (they name no problems yet), so a refusal's status is not
-    // looked up there; its code is any string for the same reason (basket_gone ... are not in the enum yet).
-    const answer = operation.responses[String(response.status)];
-    if (response.ok) assert.ok(answer, `${method} ${path}: the status ${response.status} is in the reference document`);
-    const schema = response.ok ? answer?.content?.['application/json']?.schema : document.components.schemas['Problem'];
-    assert.ok(schema);
-    const problemSchema = response.ok ? schema : { ...schema, properties: { ...(schema['properties'] as Record<string, unknown>), code: { type: 'string' } } };
-    assert.deepEqual(conforms(json, problemSchema, document.components.schemas), [], `${method} ${path}`);
-    if (!response.ok) assert.equal(response.headers.get('content-type'), 'application/problem+json');
+    checked.add(`${method} ${template}`);
+    // every status the mock answers is one the operation lists, success or refusal
+    let answer = operation.responses[String(response.status)];
+    assert.ok(answer, `${label}: the status is in the reference document (it lists ${Object.keys(operation.responses).join(', ')})`);
+    if (answer.$ref) answer = document.components.responses[answer.$ref.replace('#/components/responses/', '')];
+    assert.ok(answer, `${label}: the response the reference document names exists`);
+    // the media type the operation names for that status, and the answer's schema for it, the problem's codes included
+    const mediaType = response.ok ? 'application/json' : 'application/problem+json';
+    const schema = answer.content?.[mediaType]?.schema;
+    assert.ok(schema, `${label}: the reference document has a ${mediaType} schema for the status`);
+    assert.equal(response.headers.get('content-type')?.split(';')[0]?.trim(), mediaType, `${label}: content type`);
+    assert.deepEqual(conforms(json, schema, document.components.schemas), [], label);
+    if (!response.ok) {
+      assert.equal(json['status'], response.status, `${label}: the problem's status is the response's`);
+      codes.add(String(json['code']));
+    }
     return json;
   };
   const shirt = nodeOf(mock, 100);
@@ -268,27 +299,88 @@ test('contract: the mock answers the reference OpenAPI document of @exponentialc
   await check('GET', '/commerce/products/99999', '/commerce/products/{nodeId}');
   const created = await check('POST', '/commerce/basket', '/commerce/basket');
   const token = { 'X-Exponential-Basket': String(created['token']) };
+  const gone = { 'X-Exponential-Basket': `${'0'.repeat(32)}.${'0'.repeat(32)}` };
+  await check('POST', '/commerce/checkout', '/commerce/checkout', { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' }, token);
+  await check('POST', '/commerce/checkout/cancel', '/commerce/checkout/cancel', undefined, token);
   const added = await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt, quantity: 2, options: { 100001: 2 } }, token);
   const line = (added['lines'] as { id: number }[])[0]?.id ?? 0;
   await check('PATCH', `/commerce/basket/lines/${line}`, '/commerce/basket/lines/{lineId}', { quantity: 3 }, token);
+  await check('PATCH', '/commerce/basket/lines/99999', '/commerce/basket/lines/{lineId}', { quantity: 1 }, token);
   await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt, price: 1 }, token);
   await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt });
   await check('GET', '/commerce/basket', '/commerce/basket', undefined, token);
   await check('POST', '/commerce/checkout', '/commerce/checkout', { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' }, token);
   await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt }, token);
   await check('POST', '/commerce/checkout/cancel', '/commerce/checkout/cancel', undefined, token);
+  await check('POST', '/commerce/checkout/confirm', '/commerce/checkout/confirm', undefined, token);
   await check('POST', '/commerce/checkout', '/commerce/checkout', { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' }, token);
   await check('POST', '/commerce/checkout/confirm', '/commerce/checkout/confirm', undefined, token);
-  await check('DELETE', `/commerce/basket/lines/${line}`, '/commerce/basket/lines/{lineId}', undefined, { 'X-Exponential-Basket': `${'0'.repeat(32)}.${'0'.repeat(32)}` });
+  await check('DELETE', `/commerce/basket/lines/${line}`, '/commerce/basket/lines/{lineId}', undefined, gone);
+  await check('GET', '/commerce/basket', '/commerce/basket', undefined, gone);
   const bob = { Authorization: 'Bearer token-21' };
-  await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt }, bob);
+  // an anonymous basket merged at sign-in: its token is still signed, its basket is gone
+  const merged = { 'X-Exponential-Basket': String((await check('POST', '/commerce/basket', '/commerce/basket'))['token']) };
+  await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt }, merged);
+  await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt }, { ...bob, ...merged });
+  await check('GET', '/commerce/basket', '/commerce/basket', undefined, merged);
   await check('POST', '/commerce/checkout', '/commerce/checkout', { firstName: 'Bob', lastName: 'B', email: 'bob@example.com' }, bob);
   if (mock.commerce) mock.commerce.payment = null;
   const placed = await check('POST', '/commerce/checkout/confirm', '/commerce/checkout/confirm', undefined, bob);
   await check('GET', '/commerce/orders', '/commerce/orders', undefined, bob);
   await check('GET', `/commerce/orders/${String(placed['orderId'])}`, '/commerce/orders/{orderId}', undefined, bob);
+  await check('GET', '/commerce/orders/99999', '/commerce/orders/{orderId}', undefined, bob);
   await check('GET', '/commerce/orders', '/commerce/orders');
-  await check('POST', '/commerce/wishlist/items', '/commerce/wishlist/items', { nodeId: shirt }, bob);
+  const wished = await check('POST', '/commerce/wishlist/items', '/commerce/wishlist/items', { nodeId: shirt }, bob);
   await check('GET', '/commerce/wishlist', '/commerce/wishlist', undefined, bob);
+  const wish = (wished['items'] as { id: number }[] | undefined)?.[0]?.id ?? 0;
+  await check('DELETE', `/commerce/wishlist/items/${wish}`, '/commerce/wishlist/items/{itemId}', undefined, bob);
+  await check('DELETE', '/commerce/wishlist/items/99999', '/commerce/wishlist/items/{itemId}', undefined, bob);
+  await check('GET', '/commerce/wishlist', '/commerce/wishlist');
   await check('POST', '/commerce/basket/lines', '/commerce/basket/lines', { nodeId: shirt }, { Authorization: 'Bearer expk_read' });
+  // a site without guest checkout: an anonymous basket is refused at checkout with sign_in_required
+  const members = contractMock({ guestCheckout: false });
+  const memberCheck = async (method: string, path: string, body: unknown, headers: Record<string, string>) => {
+    const response = await members.fetch(`${BASE}/api/content/v1${path}`, { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    return { response, json: (await response.json()) as Record<string, unknown> };
+  };
+  const anonymous = await memberCheck('POST', '/commerce/basket', {}, {});
+  const anonymousToken = { 'X-Exponential-Basket': String(anonymous.json['token']) };
+  await memberCheck('POST', '/commerce/basket/lines', { nodeId: nodeOf(members, 102) }, anonymousToken);
+  const refused = await memberCheck('POST', '/commerce/checkout', { firstName: 'Ada', lastName: 'Lovelace', email: 'ada@example.com' }, anonymousToken);
+  const checkout = document.paths['/commerce/checkout']?.['post']?.responses[String(refused.response.status)]?.content?.['application/problem+json']?.schema;
+  assert.ok(checkout, `POST /commerce/checkout (${refused.response.status}) is in the reference document`);
+  assert.deepEqual(conforms(refused.json, checkout, document.components.schemas), []);
+  codes.add(String(refused.json['code']));
+  // every commerce operation of the document was answered, and every problem of the commerce operations came up
+  assert.deepEqual([...checked].sort(), [...commerceOperations].sort(), 'every commerce operation of the reference document is checked');
+  for (const code of ['basket_empty', 'basket_gone', 'basket_token_invalid', 'basket_token_required', 'checkout_running', 'no_checkout', 'sign_in_required', 'invalid', 'not_found', 'unauthorized', 'insufficient_scope']) assert.ok(codes.has(code), `the problem ${code} was checked`);
+});
+
+test('contract: every problem the reference document names for a commerce operation is a CommerceError with its code', () => {
+  const require = createRequire(import.meta.url);
+  const document = JSON.parse(readFileSync(require.resolve('@exponentialcms/api/reference.openapi.json'), 'utf8')) as ReferenceDocument;
+  const named = new Map<string, Set<number>>();
+  for (const [template, operations] of Object.entries(document.paths)) {
+    if (!template.startsWith('/commerce/')) continue;
+    for (const operation of Object.values(operations)) {
+      for (const [status, response] of Object.entries(operation.responses ?? {})) {
+        if (!/^[45]/.test(status) || response.$ref) continue;
+        const schema = response.content?.['application/problem+json']?.schema;
+        const codes = ((schema?.['allOf'] as Schema[] | undefined) ?? []).flatMap((s) => ((s['properties'] as Record<string, Schema> | undefined)?.['code']?.['enum'] as string[] | undefined) ?? []);
+        for (const code of codes) named.set(code, (named.get(code) ?? new Set()).add(Number(status)));
+      }
+    }
+  }
+  for (const code of ['basket_empty', 'basket_gone', 'basket_token_invalid', 'basket_token_required', 'checkout_running', 'no_checkout', 'sign_in_required', 'internal', 'unavailable']) assert.ok(named.has(code), `the reference document names ${code}`);
+  const enumCodes = ((document.components.schemas['Problem']?.['properties'] as Record<string, Schema>)['code']?.['enum'] as string[] | undefined) ?? [];
+  for (const [code, statuses] of named) {
+    assert.ok(enumCodes.includes(code), `${code} is in Problem.code`);
+    for (const status of statuses) {
+      const error = commerceErrorOf(new ExponentialApiError(status, { type: 'about:blank', title: code, status, code: code as Problem['code'], detail: 'refused' }, `${BASE}/api/content/v1/commerce`));
+      assert.ok(error instanceof CommerceError, `${status} ${code}`);
+      assert.equal(error.code, code);
+      assert.equal(error.status, status);
+      assert.equal(error instanceof BasketGoneError, BASKET_GONE_CODES.has(code), `${code}: the basket is gone only for the three codes`);
+    }
+  }
 });

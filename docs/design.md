@@ -566,9 +566,10 @@ itself is gone; `isBasketGone(error)` answers the same for the GraphQL proposal'
 | 422 `invalid` | the input schema (`errors[]`: `/quantity: less than 1`, `/price: not allowed here`), an option that does not exist | 400 `invalid_input` |
 | 429 `rate_limited` | the site's limits | 429 `rate_limited` |
 
-The reference document of `@exponentialcms/api` does not list 409 and 422 for these operations yet, and the codes
-above are not in its `Problem.code` enum yet: the kernel answers them, but the operations do not name their problems
-(the `problems` key that #419 uses for `formsSubmit`).
+The reference document of `@exponentialcms/api` (from 96dacee) names these problems: each commerce operation lists
+the statuses it answers (401, 404, 409, 422, 500, 503 as they apply) with the codes of each status, and
+`Problem.code` has every code above. The package's tests hold the mock to that document exactly: every status the
+mock answers is one the operation lists, and every problem's code is one the operation names for that status.
 
 **What the contract does not have.** `basketTerms` (a basket's country and currency: VAT is the rule of `*` or a
 fixed VAT type, the currency the shop's), `shipping` (a choice of methods: the shop's shipping handler adds its cost
