@@ -566,7 +566,7 @@ itself is gone; `isBasketGone(error)` answers the same for the GraphQL proposal'
 | 422 `invalid` | the input schema (`errors[]`: `/quantity: less than 1`, `/price: not allowed here`), an option that does not exist | 400 `invalid_input` |
 | 429 `rate_limited` | the site's limits | 429 `rate_limited` |
 
-The reference document of `@exponentialcms/api` (from 96dacee) names these problems: each commerce operation lists
+The reference document of `@exponentialcms/api` (from 96dacee; pinned at 28ab35b) names these problems: each commerce operation lists
 the statuses it answers (401, 404, 409, 422, 500, 503 as they apply) with the codes of each status, and
 `Problem.code` has every code above. The package's tests hold the mock to that document exactly: every status the
 mock answers is one the operation lists, and every problem's code is one the operation names for that status.

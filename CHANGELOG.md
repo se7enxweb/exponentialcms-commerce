@@ -2,13 +2,13 @@
 
 ## 1.0.0 (not released yet)
 
-- Updated: the tests hold the mock to the reference OpenAPI document of `@exponentialcms/api` 96dacee exactly: every
+- Updated: the tests hold the mock to the reference OpenAPI document of `@exponentialcms/api` 28ab35b exactly: every
   status the mock answers for a commerce operation is one the operation lists, the answer has the media type and the
   schema the document names for that status, and a problem's `code` is one the operation names for it (`basket_empty`,
   `basket_gone`, `basket_token_invalid`, `basket_token_required`, `checkout_running`, `no_checkout`,
   `sign_in_required` ...). All 15 commerce operations (13 paths) are checked, and every problem code the document names for them
   is checked to come out of `commerceErrorOf` as a `CommerceError` with its code and status (a `BasketGoneError` for
-  the three gone-basket codes). The devDependency `@exponentialcms/api` is pinned to 96dacee.
+  the three gone-basket codes). The devDependency `@exponentialcms/api` is pinned to 28ab35b (96dacee named the problems; 28ab35b changes only schema hashes).
 - Updated: `createCommerceClient` speaks the kernel's API contract, the feature set `commerce` of
   se7enxweb/exponential#420 (products, prices, the customer's orders) and #422 (the basket with signed tokens in
   `X-Exponential-Basket`, checkout through the shop's operations to the payment gateway's https page), through the

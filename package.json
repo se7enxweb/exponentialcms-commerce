@@ -116,7 +116,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@exponentialcms/api": "github:se7enxweb/exponentialcms-api#96dacee0b99b9a239d59237a6e8cbf37246c61e9",
+    "@exponentialcms/api": "github:se7enxweb/exponentialcms-api#28ab35b92977098e7f0eec575036298550fbc996",
     "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#4e4501f26194c7c532eab38eff6f9b0143deeaa6",
     "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#b2669f589f560380ca9d157d375551df61121177",
     "@types/node": "20.19.43",
