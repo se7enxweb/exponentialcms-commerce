@@ -30,20 +30,44 @@
   "types": "./dist/esm/index.d.ts",
   "exports": {
     ".": {
-      "import": { "types": "./dist/esm/index.d.ts", "default": "./dist/esm/index.js" },
-      "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
     "./server": {
-      "import": { "types": "./dist/esm/server.d.ts", "default": "./dist/esm/server.js" },
-      "require": { "types": "./dist/cjs/server.d.ts", "default": "./dist/cjs/server.js" }
+      "import": {
+        "types": "./dist/esm/server.d.ts",
+        "default": "./dist/esm/server.js"
+      },
+      "require": {
+        "types": "./dist/cjs/server.d.ts",
+        "default": "./dist/cjs/server.js"
+      }
     },
     "./react": {
-      "import": { "types": "./dist/esm/react.d.ts", "default": "./dist/esm/react.js" },
-      "require": { "types": "./dist/cjs/react.d.ts", "default": "./dist/cjs/react.js" }
+      "import": {
+        "types": "./dist/esm/react.d.ts",
+        "default": "./dist/esm/react.js"
+      },
+      "require": {
+        "types": "./dist/cjs/react.d.ts",
+        "default": "./dist/cjs/react.js"
+      }
     },
     "./vue": {
-      "import": { "types": "./dist/esm/vue.d.ts", "default": "./dist/esm/vue.js" },
-      "require": { "types": "./dist/cjs/vue.d.ts", "default": "./dist/cjs/vue.js" }
+      "import": {
+        "types": "./dist/esm/vue.d.ts",
+        "default": "./dist/esm/vue.js"
+      },
+      "require": {
+        "types": "./dist/cjs/vue.d.ts",
+        "default": "./dist/cjs/vue.js"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -79,24 +103,28 @@
     "vue": "^3.4.0"
   },
   "peerDependenciesMeta": {
-    "react": { "optional": true },
-    "vue": { "optional": true }
+    "react": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
   },
   "publishConfig": {
     "access": "public"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
+    "@eslint/js": "10.0.1",
     "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#4e4501f26194c7c532eab38eff6f9b0143deeaa6",
     "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#120d1606867a6c2dea6b6d56037cde98e8d514d2",
-    "@types/node": "^20.19.43",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "eslint": "^10.16.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "typescript": "^5.9.3",
-    "typescript-eslint": "^8.74.0",
-    "vue": "^3.5.47"
+    "@types/node": "20.19.43",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.16.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vue": "3.5.47"
   }
 }
