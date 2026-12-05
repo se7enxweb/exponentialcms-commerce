@@ -1,15 +1,22 @@
 /**
- * The kernel API pieces the shop needs and Exponential 6.0.15 does not offer yet (docs/design.md, "Missing kernel
- * pieces"). A feature that needs one throws {@link KernelPieceMissingError} naming the piece until the site offers
- * it: {@link detectKernelPieces} reads the site's schema, or the application declares the pieces it knows the site has.
+ * The kernel API pieces of the shop (docs/design.md). The kernel's API contract has the feature set `commerce`
+ * (se7enxweb/exponential#420 and #422): `prices`, `catalogue`, `basket`, `basketMerge`, `checkout` and `orders`
+ * ({@link CONTRACT_PIECES} of the default client). The others are only in the GraphQL proposal: `basketTerms`
+ * (a basket's country and currency), `shipping` (a choice of shipping methods), `receipts`, and B2B (`companies`,
+ * `quotes`), which has no kernel PR; `trustedProxy` is a proposed key scope. A feature that needs a piece the site does
+ * not offer throws {@link KernelPieceMissingError} naming it: {@link detectKernelPieces} reads a GraphQL schema, or the
+ * application declares the pieces it knows the site has.
  */
 
 import type { ExponentialClient } from '@exponentialcms/client';
 
-/** The missing pieces, with the API proposed for each. */
+/** The pieces, with the API of each (the contract's operation, or the proposed GraphQL field). */
 export const KERNEL_PIECES = {
   prices:
     'type Money { currency minor fractionDigits amount }; productPrice(contentId: Int!, currency: String, country: String, quantity: Int, options: [BasketOptionInput!]): ProductPrice; productPrices(contentIds: [Int!]!, currency: String, country: String): [ProductPrice!]!',
+  catalogue: 'commerce.products (GET /commerce/products of the API contract, #420): products below a node with their prices',
+  basketTerms: 'basketSetCountry(token, country!), basketSetCurrency(token, currency!), basketCreate(currency, country): the country VAT is charged for and the currency of a basket (GraphQL proposal; the contract takes both from the shop settings)',
+  receipts: 'orderByReceipt(receiptToken: String!): Order and the receiptToken of checkout (GraphQL proposal; not in the contract)',
   basket:
     'basket(token: String): Basket; basketCreate(currency, country): BasketPayload!; basketAddItem(token, contentId!, quantity!, options); basketUpdateItem(token, itemId!, quantity!); basketRemoveItem(token, itemId!); basketSetCountry(token, country!); basketSetCurrency(token, currency!): Basket! (anonymous with a basket token)',
   shipping: 'shippingMethods(token: String): [ShippingMethod!]!; basketSetShipping(token: String, methodId: String!): Basket!',
@@ -108,6 +115,8 @@ export async function detectKernelPieces(client: Pick<ExponentialClient, 'reques
   if (all(['basket'], ['basketCreate', 'basketAddItem', 'basketUpdateItem', 'basketRemoveItem', 'basketSetCountry', 'basketSetCurrency'])) pieces.add('basket');
   if (all(['shippingMethods'], ['basketSetShipping'])) pieces.add('shipping');
   if (all([], ['basketMerge'])) pieces.add('basketMerge');
+  if (all([], ['basketSetCountry', 'basketSetCurrency'])) pieces.add('basketTerms');
+  if (all(['orderByReceipt'], [])) pieces.add('receipts');
   if (all([], ['checkout'])) pieces.add('checkout');
   if (all(['myOrders', 'order', 'orderByReceipt'], [])) pieces.add('orders');
   if (all(['company'], ['orderApprove'])) pieces.add('companies');

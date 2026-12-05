@@ -1,4 +1,7 @@
-/** The values of the proposed shop API (docs/design.md, section 4), as the client returns them. */
+/**
+ * The values of the shop as the clients return them: the shapes of the GraphQL proposal (docs/design.md, section 4),
+ * which the API contract's client fills too (docs/design.md, section 6, says how each value maps).
+ */
 
 import type { Money } from './money.js';
 
@@ -8,6 +11,8 @@ export type PriceSource = 'PRICE' | 'MULTI_PRICE' | 'PRICE_LIST' | 'QUOTE';
 /** The caller's price of a product (`productPrice`). */
 export interface ProductPrice {
   contentId: number;
+  /** The product's node (the API contract answers it; the GraphQL proposal does not). */
+  nodeId?: number | null;
   currency: string;
   country: string | null;
   vatPercent: number;
@@ -38,6 +43,8 @@ export interface BasketItemOption {
 export interface BasketItem {
   id: number;
   contentId: number;
+  /** The product's main node (the API contract answers it). */
+  nodeId?: number | null;
   name: string;
   quantity: number;
   options: BasketItemOption[];
@@ -75,6 +82,10 @@ export interface Basket {
   totalGross: Money;
   notices: BasketNotice[];
   quoteId: number | null;
+  /** The API contract: the VAT is known (a dynamic VAT type needs the buyer's country). */
+  vatKnown?: boolean;
+  /** The API contract: the temporary order of a running checkout (changes answer `checkout_running` meanwhile). */
+  checkoutOrderId?: number | null;
 }
 
 /** A chosen option of an item: the option field's identifier and the option's id. */

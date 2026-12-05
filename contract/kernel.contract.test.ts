@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ExponentialGraphQLError, apiKey, createClient } from '@exponentialcms/client';
-import { KERNEL_PIECES, createCommerceClient, detectKernelPieces, readMultiPrice, readPrice } from '../src/index.js';
+import { KERNEL_PIECES, createGraphQLCommerceClient, detectKernelPieces, readMultiPrice, readPrice } from '../src/index.js';
 
 const url = process.env['EXPONENTIAL_CONTRACT_URL'];
 const key = process.env['EXPONENTIAL_CONTRACT_KEY'];
@@ -25,7 +25,7 @@ test('the site reports only shop pieces it really has, and the client is guarded
   t.diagnostic(`shop pieces: ${[...pieces].join(', ') || 'none'}`);
   for (const piece of pieces) assert.ok(piece in KERNEL_PIECES);
   if (!pieces.has('basket')) {
-    await assert.rejects(createCommerceClient({ client, pieces }).addItem({ contentId: 1 }), /not available until the Exponential kernel offers basket/);
+    await assert.rejects(createGraphQLCommerceClient({ client, pieces }).addItem({ contentId: 1 }), /not available until the Exponential kernel offers basket/);
   }
 });
 

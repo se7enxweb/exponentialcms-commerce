@@ -1,8 +1,10 @@
 /**
  * @exponentialcms/commerce: the shop of an Exponential site for any front end. Exact money with the kernel's
- * rounding, VAT per country, prices of `ezprice` and `ezmultiprice` fields, and a client for the basket, checkout,
- * orders and business customers over the proposed shop API (guarded by KernelPieceMissingError until the kernel
- * offers it). The BFF is in `@exponentialcms/commerce/server`, framework hooks in `./react` and `./vue`.
+ * rounding, VAT per country, prices of `ezprice` and `ezmultiprice` fields, and a client for products, the basket,
+ * checkout and orders over the kernel's API contract (feature set `commerce`, @exponentialcms/api). Business customers
+ * (companies, price lists, quotes, approval) have no kernel PR: their client speaks the GraphQL proposal
+ * (createGraphQLCommerceClient), guarded by KernelPieceMissingError. The BFF is in `@exponentialcms/commerce/server`,
+ * framework hooks in `./react` and `./vue`.
  */
 
 export {
@@ -31,8 +33,11 @@ export { multiPriceCurrencies, priceForCountry, priceWithOptions, readMultiPrice
 export type { CurrencyPriceValue, OptionValue, PriceValue, ProductPriceInfo } from './price.js';
 export { KERNEL_PIECES, KernelPieceMissingError, detectKernelPieces, requireKernelPiece } from './kernel.js';
 export type { KernelPieceName, KernelPieces } from './kernel.js';
-export { MAX_QUANTITY, PriceChangedError, createCommerceClient, isSafePaymentUrl } from './client.js';
-export type { BasketRef, CommerceClient, CommerceClientOptions } from './client.js';
+export { BASKET_HEADER, CONTRACT_PIECES, createCommerceClient } from './contract.js';
+export type { CommerceClientOptions, HeaderSource } from './contract.js';
+export { MAX_QUANTITY, PriceChangedError, createGraphQLCommerceClient, isSafePaymentUrl } from './client.js';
+export type { BasketRef, CommerceClient, GraphQLCommerceClientOptions, ProductListItem, ProductRef } from './client.js';
+export { BASKET_GONE_CODES, BasketGoneError, CommerceError, commerceErrorOf, isBasketGone } from './errors.js';
 export { BasketRequestError, createBasketStore } from './store.js';
 export type { BasketState, BasketStore, BasketStoreOptions } from './store.js';
 export type * from './types.js';

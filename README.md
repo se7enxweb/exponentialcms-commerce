@@ -2,40 +2,52 @@
 
 [![CI](https://github.com/se7enxweb/exponentialcms-commerce/actions/workflows/ci.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-commerce/actions/workflows/ci.yml)
 
-The shop of an [Exponential](https://github.com/se7enxweb/exponential) site for any front end: prices with VAT per
-country, the basket, checkout, order history, shipping, and business customers (company accounts, customer price
-lists, quotes and order approval). The server is the authority for every price and total; this package never sends
+The shop of an [Exponential](https://github.com/se7enxweb/exponential) site for any front end: products and prices,
+the basket, checkout to the payment provider's page and order history over the kernel's API contract, and business
+customers (company accounts, customer price lists, quotes and order approval) over a GraphQL proposal. The server is the authority for every price and total; this package never sends
 one.
 
 - `@exponentialcms/commerce`: exact money (integer minor units, the kernel's rounding modes, `Intl` formatting), VAT
   and discounts computed like the kernel, prices of `ezprice` and `ezmultiprice` fields, the shop client over the
-  proposed API (guarded by `KernelPieceMissingError`), and a framework-free basket store for the browser.
+  kernel's API contract (`createCommerceClient`: the feature set `commerce` through `@exponentialcms/api`), a client
+  for business customers over the GraphQL proposal (`createGraphQLCommerceClient`, guarded by
+  `KernelPieceMissingError`), and a framework-free basket store for the browser.
 - `@exponentialcms/commerce/server`: a back end for front end (BFF) for the basket. The anonymous basket's token stays
   on the server; the browser holds an opaque HttpOnly cookie. Web `Request` to `Response`.
 - `@exponentialcms/commerce/react`, `@exponentialcms/commerce/vue`: `useBasket(store)`.
 
-> Status: 1.0.0, not published yet. Peer: `@exponentialcms/client` (and `react` or `vue` for their subpaths). No
-> runtime dependencies.
+> Status: 1.0.0, not published yet. Peers: `@exponentialcms/api` and `@exponentialcms/client` (and `react` or `vue`
+> for their subpaths). No runtime dependencies.
 
 ```sh
-npm install @exponentialcms/commerce @exponentialcms/client
+npm install @exponentialcms/commerce @exponentialcms/api @exponentialcms/client
 ```
 
-## What works on Exponential 6.0.15
+## The kernel's shop on the API contract
 
-| Works today | Guarded (`KernelPieceMissingError`) until the kernel offers it |
+The kernel's API contract has the feature set `commerce` (se7enxweb/exponential#420: products, prices and the
+customer's orders; #422: the basket with signed tokens, checkout through the shop's operations to the payment
+gateway's page, the wish list). Until both are on the kernel's main branch a site needs that change; a site switches
+the set on with `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`. The default client,
+`createCommerceClient`, speaks it through the typed operations of `@exponentialcms/api`:
+
+| On the contract (`CONTRACT_PIECES`) | Only in the GraphQL proposal (`KernelPieceMissingError` on the contract) |
 |---|---|
-| Reading `Price` (`ezprice`) and `[CurrencyPrice]` (`ezmultiprice`) values as exact money | `productPrice`, `productPrices`: the caller's price (country, discount, price list) |
-| VAT for a visitor's country from your VAT rules, with the kernel's rule order | The basket (`basket`, `basketCreate`, `basketAddItem` ...), anonymous by token |
-| Gross, net, discounts, line totals and VAT lines like `eZSimplePrice` and `eZOrder` | Shipping methods, `basketMerge` at sign-in |
-| `[MathSettings]` rounding (round, ceil, floor, precision, target) | `checkout` with a price check and an idempotency key |
-| Option prices (`additionalPrice`), formatting with `Intl` | Orders scoped to the caller (`myOrders`, `order`, `orderByReceipt`) |
-| | Companies, order approval, quotes |
+| `products`, `productPrice`, `productPrices` (by node, or by content id through its main node) | a price for another country, a basket's country and currency (`basketTerms`) |
+| the basket: `createBasket` (anonymous: a signed token), `basket`, `addItem`, `updateItem`, `removeItem` | a choice of shipping methods (`shipping`; the shop's shipping handler adds its cost to the totals) |
+| `mergeBasket` at sign-in (a signed-in request that sends the token) | `orderByReceipt` and a receipt token (`receipts`) |
+| `checkout`: the temporary order, the total compared, then placed or the gateway's https page | **B2B, no kernel PR:** companies, price lists, order approval, quotes (`companies`, `quotes`) |
+| `orders`, `order`: the signed-in customer's own | |
 
-Today the kernel's shop is its web module (`shop/basket`, `shop/checkout` ...): no basket, order or checkout field
-exists in the GraphQL API. `docs/design.md` describes what the kernel has, the flows, the threat model and the API
-proposed for each missing piece. `@exponentialcms/mock` (option `shop`) answers the proposed API, so everything can be
-built and tested now.
+Works on every site, without the shop API: reading `Price` (`ezprice`) and `[CurrencyPrice]` (`ezmultiprice`) values
+as exact money, VAT for a visitor's country from your VAT rules with the kernel's rule order, gross, net, discounts,
+line totals and VAT lines like `eZSimplePrice` and `eZOrder`, `[MathSettings]` rounding, option prices and `Intl`
+formatting.
+
+`docs/design.md` describes what the kernel has, the flows, the threat model, how the contract's answers map to the
+package's values (section 6), and the GraphQL API proposed for the pieces the contract does not have.
+`@exponentialcms/mock` answers both: option `commerce` (the contract, with the kernel's problems) and option `shop`
+(the proposal). German: [docs/de/guide.md](docs/de/guide.md).
 
 ## Quick start: prices on a product page (works today)
 
@@ -58,15 +70,15 @@ console.log(price && formatMoney(price.gross, 'de-DE'), forAustria && formatMone
 
 ```ts
 // server (any framework with Web Request/Response)
-import { createClient, apiKey } from '@exponentialcms/client';
-import { createCommerceClient, detectKernelPieces } from '@exponentialcms/commerce';
+import { createCommerceClient } from '@exponentialcms/commerce';
 import { createCommerceHandler, memoryBasketStore } from '@exponentialcms/commerce/server';
 
-const client = createClient({ url: 'https://www.example.com', auth: apiKey(process.env['EXPONENTIAL_SHOP_KEY'] ?? '') });
 const shop = createCommerceHandler({
-  commerce: createCommerceClient({ client, pieces: await detectKernelPieces(client) }),
+  // the API contract, anonymous: each browser's basket token stays in the store below
+  commerce: createCommerceClient({ baseUrl: 'https://www.example.com', paymentHosts: ['checkout.stripe.com'] }),
   store: memoryBasketStore(), // one process; use a shared store with several
-  // userCommerce: (request) => the signed-in user's client (from @exponentialcms/auth's BFF session)
+  // userCommerce: (request) => createCommerceClient({ baseUrl, auth: session.auth }) for a signed-in user
+  //   (an AuthStrategy of @exponentialcms/auth's BFF session: the user's own basket and orders)
 });
 export async function handle(request: Request): Promise<Response> {
   return (await shop(request)) ?? new Response('Not found', { status: 404 });
@@ -100,9 +112,11 @@ Vue: `const { state, store } = useBasket(createBasketStore())` from `@exponentia
 | `priceWithVat`, `lineTotal`, `vatLines`, `totals` | VAT, discounts, line totals and invoice totals like the kernel |
 | `vatForCountry`, `chooseVatRule` | the VAT rule choice of `eZDefaultVATHandler` |
 | `readPrice`, `priceForCountry`, `readMultiPrice`, `multiPriceCurrencies`, `priceWithOptions` | prices of `ezprice`, `ezmultiprice` and option fields |
-| `createCommerceClient({ client, pieces, paymentHosts })`, `.withHeaders()` | prices, basket, shipping, merge, checkout, orders, company, approval, quotes |
-| `detectKernelPieces`, `requireKernelPiece`, `KERNEL_PIECES`, `KernelPieceMissingError` | which proposed pieces a site offers |
-| `PriceChangedError`, `isSafePaymentUrl`, `MAX_QUANTITY` | checkout refusals, payment address check |
+| `createCommerceClient({ baseUrl, apiKey, auth, siteaccess, fetch, paymentHosts, nodeIdOf })`, `.withHeaders()` | the API contract: products, prices, the basket, merge, checkout to the gateway's page, orders |
+| `createGraphQLCommerceClient({ client, pieces, paymentHosts })` | the GraphQL proposal: the same, plus shipping methods, receipts, company, approval, quotes |
+| `CommerceError`, `BasketGoneError`, `commerceErrorOf(error)`, `isBasketGone(error)`, `BASKET_GONE_CODES` | the refusals of both as one error with the contract's `code` (`basket_gone`, `checkout_running`, `invalid` ...) |
+| `detectKernelPieces`, `requireKernelPiece`, `KERNEL_PIECES`, `CONTRACT_PIECES`, `KernelPieceMissingError` | which pieces a site offers |
+| `PriceChangedError`, `isSafePaymentUrl`, `MAX_QUANTITY`, `BASKET_HEADER` | checkout refusals, payment address check, the token header |
 | `createBasketStore({ endpoint, fetch })`, `BasketRequestError` | the browser's basket over the BFF |
 | `/server`: `createCommerceHandler(options)`, `memoryBasketStore()`, `BasketStoreFullError` | the BFF routes (limits per visitor, address forwarding) and a token store capped per visitor |
 | `/react`, `/vue`: `useBasket(store)` | the basket state in components |
@@ -122,11 +136,13 @@ Vue: `const { state, store } = useBasket(createBasketStore())` from `@exponentia
 - **Floods:** new baskets and requests are limited per visitor (`clientAddress`), and the token store caps entries per
   visitor and refuses rather than evicts when full. `forwardClientAddress` passes the visitor address to the site
   with a key that has the proposed scope `shop:proxy`.
-- **IDOR:** orders are read through the signed-in user's client; the API answers `NOT_FOUND` for an order of another
-  user, and the BFF answers 404.
+- **IDOR:** orders are read through the signed-in user's client; the API answers 404 `not_found` for an order of
+  another user or a temporary one, and the BFF answers 404. The contract's basket token is signed (HMAC): a forged one
+  is `basket_token_invalid`.
 - **Payment redirects:** only `https:` addresses without credentials are handed on, and only to `paymentHosts` when
   you list them; anything else goes to `blockedRedirectUrl`. Payment is confirmed server to server by the gateway,
-  never by the browser. Checkout keys are idempotent: a retried attempt never places a second order.
+  never by the browser. A retried checkout never places a second order: the contract keeps one temporary order per
+  basket (a second attempt confirms the same one), the GraphQL proposal takes an idempotency key.
 - **Errors:** the browser gets codes only (`invalid_input`, `upstream_error` ...), never an exception's message;
   `onError` sees the error. Never log request bodies: checkout carries personal data.
 
@@ -136,5 +152,5 @@ You may choose the GNU General Public License v2.0 or later, the GNU Lesser Gene
 the MIT License (`GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT`). See `LICENSE`. Copyright (C) Exponential Foundation
 and 7x.
 
-The peer packages this one works with (`@exponentialcms/client`, React, Vue) come under their own licenses, which
+The peer packages this one works with (`@exponentialcms/api`, `@exponentialcms/client`, React, Vue) come under their own licenses, which
 apply to them as you install them.

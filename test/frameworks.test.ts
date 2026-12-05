@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { effectScope, nextTick } from 'vue';
-import { KERNEL_PIECES, createBasketStore, createCommerceClient, type BasketStore, type KernelPieceName } from '../src/index.js';
+import { KERNEL_PIECES, createBasketStore, createGraphQLCommerceClient, type BasketStore, type KernelPieceName } from '../src/index.js';
 import { useBasket as useReactBasket } from '../src/react.js';
 import { createCommerceHandler, memoryBasketStore } from '../src/server.js';
 import { useBasket as useVueBasket } from '../src/vue.js';
@@ -31,7 +31,7 @@ function browserFetch(handler: (r: Request) => Promise<Response | undefined>) {
 function shopStore(): { store: BasketStore; calls: { method: string; url: string; body: string | undefined }[] } {
   const mock = shopMock();
   const handler = createCommerceHandler({
-    commerce: createCommerceClient({ client: clientOf(mock), pieces: new Set(Object.keys(KERNEL_PIECES) as KernelPieceName[]) }),
+    commerce: createGraphQLCommerceClient({ client: clientOf(mock), pieces: new Set(Object.keys(KERNEL_PIECES) as KernelPieceName[]) }),
     store: memoryBasketStore(),
   });
   const { fetch, calls } = browserFetch(handler);

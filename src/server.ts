@@ -6,6 +6,7 @@
 
 import { ExponentialGraphQLError, ExponentialRateLimitError } from '@exponentialcms/client';
 import { PriceChangedError, type CommerceClient } from './client.js';
+import { commerceErrorOf, isBasketGone, type CommerceError } from './errors.js';
 import { KernelPieceMissingError } from './kernel.js';
 import type { Basket, CheckoutAccount } from './types.js';
 
@@ -100,7 +101,7 @@ export interface CommerceHandlerOptions {
   allowedOrigins?: string[];
   /** The cookie's name (default `__Host-exp_basket`; `exp_basket` when `secureCookie` is false). */
   cookieName?: string;
-  /** Seconds a basket is kept (default 30 days, the proposed ApiBasketTTL). */
+  /** Seconds the handler keeps a token (default 30 days). The site's basket may end sooner (site.ini [Session] SessionTimeout of inactivity); the handler then makes a new one. */
   ttlSeconds?: number;
   /** Mark the cookie Secure (default true; false only for http://localhost in development). */
   secureCookie?: boolean;
@@ -269,10 +270,42 @@ function graphqlReason(error: unknown): { code: unknown; reason: string | undefi
   return { code: ext['code'], reason: typeof ext['reason'] === 'string' ? ext['reason'] : undefined };
 }
 
-/** The site says the basket itself is gone (unknown or expired token, checked out, merged): `BASKET_NOT_FOUND`. */
+/**
+ * The site says the basket itself is gone (unknown, expired, forged or checked-out token, merged): the contract's
+ * `basket_gone`, `basket_token_invalid`, `basket_token_required`, the proposal's `BASKET_NOT_FOUND`.
+ */
 function basketGone(error: unknown): boolean {
-  const r = graphqlReason(error);
-  return r?.code === 'NOT_FOUND' && r.reason === 'BASKET_NOT_FOUND';
+  return isBasketGone(error);
+}
+
+/** The browser's code of a refusal of the API contract (a CommerceError); undefined: an upstream failure. */
+function contractAnswer(error: CommerceError): { status: number; body: Record<string, unknown> } | undefined {
+  switch (error.code) {
+    case 'basket_gone':
+    case 'basket_token_invalid':
+    case 'basket_token_required':
+      return { status: 404, body: { error: 'basket_gone' } };
+    case 'not_found':
+      return { status: 404, body: { error: 'not_found' } };
+    case 'invalid':
+      return { status: 400, body: { error: 'invalid_input' } };
+    case 'basket_empty':
+      return { status: 400, body: { error: 'empty_basket' } };
+    case 'checkout_running':
+    case 'no_checkout':
+    case 'checkout_cancelled':
+    case 'conflict':
+      return { status: 409, body: { error: error.code } };
+    case 'sign_in_required':
+      return { status: 401, body: { error: 'sign_in_required' } };
+    case 'unauthorized':
+    case 'forbidden':
+      return { status: 403, body: { error: 'forbidden' } };
+    case 'rate_limited':
+      return { status: 429, body: { error: 'rate_limited' } };
+    default:
+      return undefined;
+  }
 }
 
 /** The browser gets a code and never an internal message; `onError` sees the error. */
@@ -290,6 +323,11 @@ function mapError(error: unknown, onError: ((error: unknown) => void) | undefine
   }
   if (error instanceof ExponentialRateLimitError) return json(429, { error: 'rate_limited' }, error.retryAfterMs === undefined ? {} : { 'Retry-After': String(Math.ceil(error.retryAfterMs / 1000)) });
   const r = graphqlReason(error);
+  const contract = r ? undefined : commerceErrorOf(error);
+  if (contract) {
+    const mapped = contractAnswer(contract);
+    if (mapped) return json(mapped.status, mapped.body, mapped.status === 429 && contract.retryAfterSeconds !== undefined ? { 'Retry-After': String(contract.retryAfterSeconds) } : {});
+  }
   if (r) {
     switch (r.code) {
       case 'NOT_FOUND':
@@ -336,7 +374,7 @@ function rateLimiter(limits: CommerceRateLimits, now: () => number) {
  * `basePath`, so it can sit in front of other routes.
  *
  * Routes (JSON in and out, every answer `Cache-Control: private, no-store`):
- * `GET /basket`, `POST /basket/items` {contentId, quantity, options}, `PATCH /basket/items/:id` {quantity},
+ * `GET /basket`, `POST /basket/items` {contentId or nodeId, quantity, options}, `PATCH /basket/items/:id` {quantity},
  * `DELETE /basket/items/:id`, `PUT /basket/country` {country}, `PUT /basket/currency` {currency},
  * `GET /basket/shipping-methods`, `PUT /basket/shipping` {methodId}, `POST /basket/merge` (after sign-in),
  * `POST /checkout` {account, expectedTotal, idempotencyKey}, `GET /orders`, `GET /orders/:id` (signed in).
@@ -347,12 +385,11 @@ function rateLimiter(limits: CommerceRateLimits, now: () => number) {
  *
  * @example
  * ```ts
- * import { createClient, apiKey } from '@exponentialcms/client';
  * import { createCommerceClient } from '@exponentialcms/commerce';
  * import { createCommerceHandler, memoryBasketStore } from '@exponentialcms/commerce/server';
  *
- * const client = createClient({ url: 'https://www.example.com', auth: apiKey(process.env['EXPONENTIAL_SHOP_KEY'] ?? '') });
- * const shop = createCommerceHandler({ commerce: createCommerceClient({ client }), store: memoryBasketStore() });
+ * const commerce = createCommerceClient({ baseUrl: 'https://www.example.com' }); // the API contract, anonymous
+ * const shop = createCommerceHandler({ commerce, store: memoryBasketStore() });
  * export default { fetch: async (request: Request) => (await shop(request)) ?? new Response('Not found', { status: 404 }) };
  * ```
  */
@@ -479,11 +516,12 @@ export function createCommerceHandler(options: CommerceHandlerOptions): (request
         return answer(200, { basket });
       }
       if (method === 'POST' && path === '/basket/items') {
-        const body = await readBody(request, maxBody, ['contentId', 'quantity', 'options']);
-        const contentId = int(body['contentId'], 'contentId');
+        const body = await readBody(request, maxBody, ['contentId', 'nodeId', 'quantity', 'options']);
+        // the product by its node (the API contract's address) or its content id
+        const product = body['nodeId'] !== undefined ? { nodeId: int(body['nodeId'], 'nodeId') } : { contentId: int(body['contentId'], 'contentId') };
         const quantity = body['quantity'] === undefined ? 1 : int(body['quantity'], 'quantity');
         const opts = optionList(body['options']);
-        return answer(200, { basket: await change((t) => shop.addItem({ token: t, contentId, quantity, ...(opts ? { options: opts } : {}) }), true) });
+        return answer(200, { basket: await change((t) => shop.addItem({ token: t, ...product, quantity, ...(opts ? { options: opts } : {}) }), true) });
       }
       if (parts[0] === 'basket' && parts[1] === 'items' && parts.length === 3 && (method === 'PATCH' || method === 'DELETE')) {
         if (!/^\d{1,9}$/.test(parts[2] ?? '')) throw new HttpError(404, 'not_found');

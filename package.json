@@ -1,7 +1,7 @@
 {
   "name": "@exponentialcms/commerce",
   "version": "1.0.0",
-  "description": "The shop of an Exponential site for any front end: exact money with the kernel's rounding, VAT per country, prices of ezprice and ezmultiprice fields, a basket, checkout, order and business-customer client over the proposed shop API, a back end for front end that keeps the basket token on the server and never trusts client totals, and React and Vue hooks.",
+  "description": "The shop of an Exponential site for any front end: exact money with the kernel's rounding, VAT per country, prices of ezprice and ezmultiprice fields, products, a basket, checkout to the payment provider's page and orders over the kernel's API contract (feature set commerce), business customers over the proposed GraphQL API, a back end for front end that keeps the basket token on the server and never trusts client totals, and React and Vue hooks.",
   "keywords": [
     "exponential",
     "exponential-cms",
@@ -98,6 +98,7 @@
     "prepack": "npm run build"
   },
   "peerDependencies": {
+    "@exponentialcms/api": "^1.0.0",
     "@exponentialcms/client": "^1.0.0",
     "react": ">=18",
     "vue": "^3.4.0"
@@ -115,8 +116,9 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@exponentialcms/api": "github:se7enxweb/exponentialcms-api#3febb35b4f37f26fa91d1563c67b44b3ff6490bc",
     "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#4e4501f26194c7c532eab38eff6f9b0143deeaa6",
-    "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#120d1606867a6c2dea6b6d56037cde98e8d514d2",
+    "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#81e63d194d29291ef1538399d98fb5f33c0e6a79",
     "@types/node": "20.19.43",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createMockServer } from '@exponentialcms/mock';
-import { KERNEL_PIECES, createCommerceClient, type CommerceClient, type KernelPieceName } from '../src/index.js';
+import { KERNEL_PIECES, createGraphQLCommerceClient, type CommerceClient, type KernelPieceName } from '../src/index.js';
 import { BasketStoreFullError, createCommerceHandler, memoryBasketStore, type BasketTokenStore, type CommerceHandlerOptions } from '../src/server.js';
 import { ACCOUNT, SKIP, clientOf, shopMock, shopOrders } from './helpers.js';
 
@@ -39,7 +39,7 @@ function browser(handler: (r: Request) => Promise<Response | undefined>, origin 
 function setup(options: { store?: BasketTokenStore; shop?: Record<string, unknown>; handler?: Partial<CommerceHandlerOptions> } = {}) {
   const mock = shopMock(options.shop);
   const store = options.store ?? memoryBasketStore();
-  const handler = createCommerceHandler({ commerce: createCommerceClient({ client: clientOf(mock), pieces: ALL }), store, ...options.handler });
+  const handler = createCommerceHandler({ commerce: createGraphQLCommerceClient({ client: clientOf(mock), pieces: ALL }), store, ...options.handler });
   return { mock, store, handler };
 }
 
@@ -69,17 +69,17 @@ test('server: memoryBasketStore expires entries, caps each owner, and never push
 });
 
 test('server: paths outside the base path are left alone; unknown routes are 404; __Host- needs Secure', async () => {
-  const handler = createCommerceHandler({ commerce: createCommerceClient({ client: clientOf(createMockServer({})) }), store: memoryBasketStore() });
+  const handler = createCommerceHandler({ commerce: createGraphQLCommerceClient({ client: clientOf(createMockServer({})) }), store: memoryBasketStore() });
   assert.equal(await handler(new Request(`${ORIGIN}/other`)), undefined);
   assert.equal(await handler(new Request(`${ORIGIN}/api/shopping`)), undefined);
   const missing = await handler(new Request(`${ORIGIN}/api/shop/nothing`));
   assert.equal(missing?.status, 404);
   assert.equal(missing?.headers.get('cache-control'), 'private, no-store');
-  assert.throws(() => createCommerceHandler({ commerce: createCommerceClient({ client: clientOf(createMockServer({})) }), store: memoryBasketStore(), secureCookie: false, cookieName: '__Host-x' }), TypeError);
+  assert.throws(() => createCommerceHandler({ commerce: createGraphQLCommerceClient({ client: clientOf(createMockServer({})) }), store: memoryBasketStore(), secureCookie: false, cookieName: '__Host-x' }), TypeError);
 });
 
 test('server: a missing kernel piece answers 501 with its name', async () => {
-  const handler = createCommerceHandler({ commerce: createCommerceClient({ client: clientOf(createMockServer({})), pieces: new Set() }), store: memoryBasketStore() });
+  const handler = createCommerceHandler({ commerce: createGraphQLCommerceClient({ client: clientOf(createMockServer({})), pieces: new Set() }), store: memoryBasketStore() });
   const answer = await browser(handler).send('POST', '/basket/items', { contentId: 100 });
   assert.equal(answer.status, 501);
   assert.deepEqual(answer.json, { error: 'kernel_piece_missing', piece: 'basket' });
@@ -261,7 +261,7 @@ test('server: per-client limits, the store cap per client, and forwarding the vi
 
   // forwardClientAddress: the site counts the visitor, with a key that has shop:proxy
   const mock = shopMock({ basketsPerMinute: 1 });
-  const keyed = createCommerceClient({ client: clientOf(mock, 'expk_bff'), pieces: ALL });
+  const keyed = createGraphQLCommerceClient({ client: clientOf(mock, 'expk_bff'), pieces: ALL });
   const forwarding = createCommerceHandler({ commerce: keyed, store: memoryBasketStore(), clientAddress: (r) => r.headers.get('x-test-ip') ?? undefined, forwardClientAddress: true, rateLimits: false });
   assert.equal((await browser(forwarding).send('POST', '/basket/items', { contentId: 100 }, { 'x-test-ip': '198.51.100.1' })).status, 200);
   assert.equal((await browser(forwarding).send('POST', '/basket/items', { contentId: 100 }, { 'x-test-ip': '198.51.100.2' })).status, 200);
@@ -289,12 +289,12 @@ test('server: checkout ends the anonymous basket; a changed total is 409 with th
 test('server: a signed-in user: merge only this session\'s basket, orders and IDOR as 404', { skip: SKIP }, async () => {
   const mock = shopMock();
   const users: Record<string, CommerceClient> = {
-    ada: createCommerceClient({ client: clientOf(mock, 'token-20'), pieces: ALL }),
-    bob: createCommerceClient({ client: clientOf(mock, 'token-21'), pieces: ALL }),
+    ada: createGraphQLCommerceClient({ client: clientOf(mock, 'token-20'), pieces: ALL }),
+    bob: createGraphQLCommerceClient({ client: clientOf(mock, 'token-21'), pieces: ALL }),
   };
   const store = memoryBasketStore();
   const handler = createCommerceHandler({
-    commerce: createCommerceClient({ client: clientOf(mock), pieces: ALL }),
+    commerce: createGraphQLCommerceClient({ client: clientOf(mock), pieces: ALL }),
     store,
     // the application's own sign-in (here a header); never trust such a header in production
     userCommerce: (request) => users[request.headers.get('x-test-user') ?? ''],
@@ -324,7 +324,7 @@ test('server: a signed-in user: merge only this session\'s basket, orders and ID
 test('server: errors never carry internal messages; onError sees them', async () => {
   const seen: unknown[] = [];
   const handler = createCommerceHandler({
-    commerce: createCommerceClient({
+    commerce: createGraphQLCommerceClient({
       client: {
         request: async (document: string) => {
           if (document.includes('basketCreate')) return { basketCreate: { token: 't'.repeat(43), basket: {} } } as never;

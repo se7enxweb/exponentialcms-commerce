@@ -5,7 +5,7 @@ import {
   KERNEL_PIECES,
   KernelPieceMissingError,
   PriceChangedError,
-  createCommerceClient,
+  createGraphQLCommerceClient,
   detectKernelPieces,
   isSafePaymentUrl,
   requireKernelPiece,
@@ -24,7 +24,7 @@ test('kernel: pieces, guards and detection on a kernel of today', async () => {
   const pieces = await detectKernelPieces(clientOf(today, 'expk_introspect'));
   assert.equal(pieces.size, 0);
   // every call of the client is guarded when the pieces are known
-  const shop = createCommerceClient({ client: clientOf(today), pieces });
+  const shop = createGraphQLCommerceClient({ client: clientOf(today), pieces });
   const calls: [KernelPieceName, () => Promise<unknown>][] = [
     ['prices', () => shop.productPrice(1)],
     ['prices', () => shop.productPrices([1])],
@@ -50,12 +50,12 @@ test('kernel: pieces, guards and detection on a kernel of today', async () => {
   ];
   for (const [piece, call] of calls) await assert.rejects(call(), (e) => e instanceof KernelPieceMissingError && e.piece === piece);
   // without declared pieces the server answers (a validation error of today's schema)
-  await assert.rejects(createCommerceClient({ client: clientOf(today) }).productPrice(1), (e) => !(e instanceof KernelPieceMissingError));
+  await assert.rejects(createGraphQLCommerceClient({ client: clientOf(today) }).productPrice(1), (e) => !(e instanceof KernelPieceMissingError));
 });
 
 test('client: input is checked before anything is sent', async () => {
   let sent = 0;
-  const shop = createCommerceClient({
+  const shop = createGraphQLCommerceClient({
     client: {
       request: async () => {
         sent += 1;
@@ -96,12 +96,13 @@ test('client: payment addresses must be https', () => {
 
 test('client: detects every piece of the proposed API on the mock', { skip: SKIP }, async () => {
   const pieces = await detectKernelPieces(clientOf(shopMock(), 'expk_introspect'));
-  assert.deepEqual([...pieces].sort(), [...ALL].filter((p) => p !== 'trustedProxy').sort());
+  // trustedProxy is a key scope, catalogue the API contract's product list: neither is in a GraphQL schema
+  assert.deepEqual([...pieces].sort(), [...ALL].filter((p) => p !== 'trustedProxy' && p !== 'catalogue').sort());
 });
 
 test('client: prices, an anonymous basket, checkout and the receipt end to end', { skip: SKIP }, async () => {
   const mock = shopMock();
-  const shop = createCommerceClient({ client: clientOf(mock), pieces: ALL });
+  const shop = createGraphQLCommerceClient({ client: clientOf(mock), pieces: ALL });
   const price = await shop.productPrice(100, { country: 'AT' });
   assert.equal(price?.unitGross.minor, 12000);
   assert.equal(await shop.productPrice(103), null);
@@ -136,9 +137,9 @@ test('client: prices, an anonymous basket, checkout and the receipt end to end',
 
 test('client: a signed-in user: merge, currency, orders scoped to the user (IDOR)', { skip: SKIP }, async () => {
   const mock = shopMock({ payment: { gateway: 'redirect', redirectUrl: 'http://insecure.example.com/pay' } });
-  const anon = createCommerceClient({ client: clientOf(mock), pieces: ALL });
-  const ada = createCommerceClient({ client: clientOf(mock, 'token-20'), pieces: ALL });
-  const bob = createCommerceClient({ client: clientOf(mock, 'token-21') });
+  const anon = createGraphQLCommerceClient({ client: clientOf(mock), pieces: ALL });
+  const ada = createGraphQLCommerceClient({ client: clientOf(mock, 'token-20'), pieces: ALL });
+  const bob = createGraphQLCommerceClient({ client: clientOf(mock, 'token-21') });
   const { token } = await anon.createBasket();
   await anon.addItem({ token: token ?? undefined, contentId: 101 });
   const merged = await ada.mergeBasket(token ?? '');
@@ -160,12 +161,12 @@ test('client: a signed-in user: merge, currency, orders scoped to the user (IDOR
 
 test('client: B2B: company, price list, approval and quotes', { skip: SKIP }, async () => {
   const mock = shopMock();
-  const buyer = createCommerceClient({ client: clientOf(mock, 'token-30'), pieces: ALL });
-  const approver = createCommerceClient({ client: clientOf(mock, 'token-31'), pieces: ALL });
+  const buyer = createGraphQLCommerceClient({ client: clientOf(mock, 'token-30'), pieces: ALL });
+  const approver = createGraphQLCommerceClient({ client: clientOf(mock, 'token-31'), pieces: ALL });
   const company = await buyer.company();
   assert.equal(company?.role, 'BUYER');
   assert.equal(company?.approvalLimit?.minor, 50000);
-  assert.equal(await createCommerceClient({ client: clientOf(mock, 'token-20') }).company(), null);
+  assert.equal(await createGraphQLCommerceClient({ client: clientOf(mock, 'token-20') }).company(), null);
   const b = await buyer.addItem({ contentId: 100, quantity: 7 });
   assert.equal(b.items[0]?.price.source, 'PRICE_LIST');
   const placed = await buyer.checkout({ account: ACCOUNT, expectedTotal: b.totalGross });
@@ -192,7 +193,7 @@ test('client: duplicate option fields, payment hosts and headers for every reque
       return { checkout: { receiptToken: 'r', order: {}, payment: { gateway: 'x', redirectUrl: 'https://evil.example.org/pay', clientSecret: null } } } as never;
     },
   };
-  const shop = createCommerceClient({ client, pieces: ALL, paymentHosts: ['pay.example.com'] });
+  const shop = createGraphQLCommerceClient({ client, pieces: ALL, paymentHosts: ['pay.example.com'] });
   await assert.rejects(shop.addItem({ contentId: 1, options: [{ attribute: 'size', optionId: 1 }, { attribute: 'size', optionId: 2 }] }), /chosen once/);
   const result = await shop.withHeaders({ 'X-Forwarded-For': '198.51.100.1' }).checkout({ account: ACCOUNT, expectedTotal: '1.00' });
   assert.equal(result.payment?.redirectUrl, null);

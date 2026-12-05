@@ -1,12 +1,14 @@
 /**
- * The shop client: prices, the basket, checkout, orders and business customers over the proposed shop API
- * (docs/design.md, section 4). Every call checks the pieces the site offers first and throws
- * {@link KernelPieceMissingError} when one is missing. No call takes a price: items are added by content id,
- * quantity and option ids, and every amount comes from the server.
+ * The shop client interface, and its implementation over the GraphQL proposal (docs/design.md, section 4): prices,
+ * the basket, checkout, orders and business customers. The default client speaks the kernel's API contract instead
+ * (src/contract.ts, {@link createCommerceClient}); this one stays for what only the proposal has, B2B (companies,
+ * price lists, quotes, approval), which has no kernel PR. Every call checks the pieces the site offers first and
+ * throws {@link KernelPieceMissingError} when one is missing. No call takes a price: items are added by content (or
+ * node) id, quantity and option ids, and every amount comes from the server.
  */
 
 import { ExponentialGraphQLError, type ExponentialClient } from '@exponentialcms/client';
-import { requireKernelPiece, type KernelPieceName, type KernelPieces } from './kernel.js';
+import { KernelPieceMissingError, requireKernelPiece, type KernelPieceName, type KernelPieces } from './kernel.js';
 import { money, parseMoney, toDecimal, type Money } from './money.js';
 import type {
   Basket,
@@ -57,8 +59,8 @@ export class PriceChangedError extends Error {
   }
 }
 
-/** Options of {@link createCommerceClient}. */
-export interface CommerceClientOptions {
+/** Options of {@link createGraphQLCommerceClient}. */
+export interface GraphQLCommerceClientOptions {
   /** The client to send with: anonymous (or a server key) for anonymous baskets, a user's token for theirs. */
   client: Pick<ExponentialClient, 'request'>;
   /** The pieces the site offers ({@link detectKernelPieces}); undefined: send and let the server answer. */
@@ -76,7 +78,25 @@ export interface BasketRef {
   token?: string | undefined;
 }
 
-/** The shop over the proposed API. */
+/**
+ * A product: its content id, or its node (the API contract addresses products by node; with a content id only, the
+ * contract client looks up the main node). The GraphQL proposal needs the content id.
+ */
+export type ProductRef = { contentId: number; nodeId?: number | undefined } | { nodeId: number; contentId?: number | undefined };
+
+/** A product of a list (`products`, the API contract's commerce.products). */
+export interface ProductListItem {
+  nodeId: number;
+  contentId: number;
+  name: string;
+  classIdentifier: string;
+  urlAlias: string;
+  hasOptions: boolean;
+  /** The caller's price (null: no price, or none in the currency asked for). */
+  price: ProductPrice | null;
+}
+
+/** The shop: over the API contract ({@link createCommerceClient}) or the GraphQL proposal ({@link createGraphQLCommerceClient}). */
 export interface CommerceClient {
   readonly pieces: KernelPieces | undefined;
   /**
@@ -84,11 +104,14 @@ export interface CommerceClient {
    * has the proposed scope `shop:proxy`, so the per-caller limits of the site count visitors, not the BFF.
    */
   withHeaders(headers: Record<string, string>): CommerceClient;
-  productPrice(contentId: number, options?: { currency?: string; country?: string; quantity?: number; options?: BasketOptionInput[] }): Promise<ProductPrice | null>;
-  productPrices(contentIds: readonly number[], options?: { currency?: string; country?: string }): Promise<ProductPrice[]>;
+  /** Products below a node (default: all), by name, newest first or by words (the API contract only: piece `catalogue`). */
+  products(query?: { parentNodeId?: number; q?: string; sort?: 'name' | 'published'; currency?: string; limit?: number; offset?: number }): Promise<{ totalCount: number; nodes: ProductListItem[] }>;
+  /** A product's price for the caller (a number is a content id). */
+  productPrice(product: number | ProductRef, options?: { currency?: string; country?: string; quantity?: number; options?: BasketOptionInput[] }): Promise<ProductPrice | null>;
+  productPrices(products: readonly (number | ProductRef)[], options?: { currency?: string; country?: string }): Promise<ProductPrice[]>;
   createBasket(options?: { currency?: string; country?: string }): Promise<{ basket: Basket; token: string | null }>;
   basket(ref?: BasketRef): Promise<Basket | null>;
-  addItem(input: BasketRef & { contentId: number; quantity?: number; options?: BasketOptionInput[] }): Promise<Basket>;
+  addItem(input: BasketRef & ProductRef & { quantity?: number; options?: BasketOptionInput[] }): Promise<Basket>;
   updateItem(input: BasketRef & { itemId: number; quantity: number }): Promise<Basket>;
   removeItem(input: BasketRef & { itemId: number }): Promise<Basket>;
   setCountry(input: BasketRef & { country: string }): Promise<Basket>;
@@ -176,21 +199,30 @@ function moneyOf(value: unknown): Money | undefined {
   return undefined;
 }
 
+/** The content id of a product reference (the GraphQL proposal prices and adds by content id). */
+function contentIdOf(product: number | ProductRef): number {
+  const id = typeof product === 'number' ? product : product.contentId;
+  if (id === undefined) throw new TypeError('the GraphQL proposal addresses a product by its content id');
+  return positiveId(id, 'contentId');
+}
+
 /**
- * The shop client. Give it the pieces the site offers (or none, to let the server answer).
+ * The shop client over the GraphQL proposal (docs/design.md, section 4): what B2B needs until the kernel has it.
+ * Give it the pieces the site offers (or none, to let the server answer). For the kernel's shop use
+ * {@link createCommerceClient} (the API contract).
  *
  * @example
  * ```ts
  * import { createClient } from '@exponentialcms/client';
- * import { createCommerceClient, detectKernelPieces } from '@exponentialcms/commerce';
+ * import { createGraphQLCommerceClient, detectKernelPieces } from '@exponentialcms/commerce';
  *
  * const client = createClient({ url: 'https://www.example.com' });
- * const shop = createCommerceClient({ client, pieces: await detectKernelPieces(client) });
+ * const shop = createGraphQLCommerceClient({ client, pieces: await detectKernelPieces(client) });
  * const { basket, token } = await shop.createBasket({ currency: 'EUR', country: 'DE' });
  * await shop.addItem({ token: token ?? undefined, contentId: 57, quantity: 2 });
  * ```
  */
-export function createCommerceClient(options: CommerceClientOptions): CommerceClient {
+export function createGraphQLCommerceClient(options: GraphQLCommerceClientOptions): CommerceClient {
   const { client, pieces } = options;
   const max = options.maxQuantity ?? MAX_QUANTITY;
   const need = (piece: KernelPieceName | KernelPieceName[], feature: string): void => requireKernelPiece(pieces, piece, feature);
@@ -212,9 +244,14 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
 
   return {
     pieces,
-    withHeaders: (extra) => createCommerceClient({ ...options, headers: { ...(options.headers ?? {}), ...extra } }),
-    async productPrice(contentId, opts = {}) {
+    withHeaders: (extra) => createGraphQLCommerceClient({ ...options, headers: { ...(options.headers ?? {}), ...extra } }),
+    async products() {
+      // the proposal reads products as content: a list with prices is the API contract's (commerce.products)
+      throw new KernelPieceMissingError('catalogue', 'Listing products');
+    },
+    async productPrice(product, opts = {}) {
       need('prices', 'Reading a product price');
+      const contentId = contentIdOf(product);
       const data = await send<{ productPrice: ProductPrice | null }>(
         `query ExponentialCommerceProductPrice($contentId: Int!, $currency: String, $country: String, $quantity: Int, $options: [BasketOptionInput!]) {
   productPrice(contentId: $contentId, currency: $currency, country: $country, quantity: $quantity, options: $options) { ${PRICE} }
@@ -229,8 +266,9 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
       );
       return data.productPrice;
     },
-    async productPrices(contentIds, opts = {}) {
+    async productPrices(products, opts = {}) {
       need('prices', 'Reading product prices');
+      const contentIds = products.map(contentIdOf);
       if (contentIds.length === 0) return [];
       const data = await send<{ productPrices: ProductPrice[] }>(
         `query ExponentialCommerceProductPrices($contentIds: [Int!]!, $currency: String, $country: String) {
@@ -263,7 +301,7 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
       need('basket', 'Adding to the basket');
       return basketMutation('basketAddItem', '$token: String, $contentId: Int!, $quantity: Int!, $options: [BasketOptionInput!]', {
         token: tokenOf(input),
-        contentId: positiveId(input.contentId, 'contentId'),
+        contentId: contentIdOf(input),
         quantity: quantityOf(input.quantity ?? 1, max, false),
         options: optionsOf(input.options),
       });

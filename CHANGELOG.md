@@ -2,6 +2,28 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: `createCommerceClient` speaks the kernel's API contract, the feature set `commerce` of
+  se7enxweb/exponential#420 (products, prices, the customer's orders) and #422 (the basket with signed tokens in
+  `X-Exponential-Basket`, checkout through the shop's operations to the payment gateway's https page), through the
+  typed operations of `@exponentialcms/api` (now a peer). Options: `baseUrl`, `apiKey`, `auth` (an `AuthStrategy` for a
+  user's token), `siteaccess`, `fetch`, `paymentHosts`, `nodeIdOf`. Checkout runs start, compares the total the
+  customer saw (cancels and throws `PriceChangedError` when it differs), then confirm; one temporary order per basket
+  keeps a retry from placing a second order. `CONTRACT_PIECES` lists what it offers; a basket's country and currency
+  (`basketTerms`), shipping methods (`shipping`), receipts (`receipts`) and B2B (`companies`, `quotes`) throw
+  `KernelPieceMissingError`. **Breaking** for the unreleased API: the GraphQL client is now
+  `createGraphQLCommerceClient({ client, pieces })` (options type `GraphQLCommerceClientOptions`); it stays for B2B,
+  which has no kernel PR.
+- Added: `CommerceError` (`status`, `code`, `errors`), `BasketGoneError`, `commerceErrorOf(error)`,
+  `isBasketGone(error)`: the contract's problem documents and the proposal's GraphQL errors as one error;
+  `basket_gone`, `basket_token_invalid` and `basket_token_required` mean the basket itself is gone.
+- Added: `products(query)` (`commerce.products`), products addressed by node (`{ nodeId }`) or content id
+  (`ProductRef`), `nodeId` on prices and basket items, `vatKnown` and `checkoutOrderId` on a basket of the contract.
+- Updated: the BFF takes `nodeId` or `contentId` for `POST /basket/items`, replaces a token on any gone-basket error of
+  either API, and answers the contract's refusals as codes (`checkout_running`, `no_checkout`, `checkout_cancelled`
+  409, `empty_basket` 400, `forbidden` 403).
+- Added: `docs/design.md` section 6 (the contract's operations, how its answers and problems map to the package) and a
+  German guide, `docs/de/guide.md`. The tests run the client and the BFF against the mock's option `commerce` and check
+  the mock's answers against the reference OpenAPI document of `@exponentialcms/api`.
 - Added: exact money in integer minor units (`money`, `parseMoney`, `cleanFloat`, `toDecimal`, arithmetic rounded
   once), the kernel's `[MathSettings]` rounding (`kernelRound`: round, ceil, floor, none, precision, target) and
   formatting with `Intl` (`formatMoney`).

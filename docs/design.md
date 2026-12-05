@@ -3,10 +3,15 @@
 The shop of an Exponential site for headless front ends: prices with VAT per country, the basket, checkout, order
 history, shipping, and business customers (company accounts, customer price lists, quotes and order approval).
 
-This document has four parts: what the kernel offers today (Exponential 6.0.15), the flows a front end needs, the
-threat model, and the kernel pieces that are missing, with the GraphQL API proposed for each. The package builds
-everything that works on today's kernel and guards the rest with `KernelPieceMissingError`, like
-`@exponentialcms/forms`, `@exponentialcms/layouts` and `@exponentialcms/auth`. No kernel code was changed.
+This document has six parts: what the kernel offers (Exponential 6.0.15), the flows a front end needs, the threat
+model, the GraphQL API first proposed for the missing pieces, what the package does, and the kernel's API contract
+that now has the shop (section 6). The kernel PRs se7enxweb/exponential#420 (products, prices, the customer's orders)
+and #422 (the basket with signed tokens, checkout through the shop's operations to the gateway's page, the wish list)
+put the shop on the REST/OpenAPI contract as the feature set `commerce`. The default client of the package,
+`createCommerceClient`, speaks that contract through `@exponentialcms/api`; the GraphQL proposal of section 4 stays
+for what the contract does not have, above all B2B (companies, price lists, quotes, approval), which has **no kernel
+PR**. Every such feature is guarded by `KernelPieceMissingError`, like `@exponentialcms/forms`,
+`@exponentialcms/layouts` and `@exponentialcms/auth`. The package changes no kernel code.
 
 ## 1. What the kernel offers today
 
@@ -124,8 +129,9 @@ No company accounts, customer price lists, tiered prices, quotes or order approv
 * `ezoption`, `ezmultioption`, `ezrangeoption` expose `additionalPrice` per option.
 * `ezproductcategory` is a `String`, `ezcountry` is `[Country]`.
 * There is **no basket, order, checkout, shipping, VAT rule, discount, currency or wish list field and no shop
-  mutation** in the schema or in any schema extension (grep of `kernel/classes/graphql` and every extension). The
-  REST layer has none either.
+  mutation** in the schema or in any schema extension (grep of `kernel/classes/graphql` and every extension). On
+  6.0.15 the REST layer has none either; the API contract's feature set `commerce` (kernel PRs #420 and #422, section
+  6) adds them as operations, each also a GraphQL field (`commerceBasketAdd` ...).
 
 ### Sessions, CSRF and the request shield
 
@@ -242,9 +248,12 @@ An anonymous buyer reads an order only with its receipt token (`orderByReceipt`)
 | **Approval bypass** | Approval is decided by the server (role and limit of the company of the order), never by a client flag; a buyer cannot approve their own order. |
 | **Cache leaks** | Basket, order, company and quote answers are private; the BFF answers `private, no-store` and never sends a CDN tag header for them. Prices per user (price lists, discounts) are never in a shared cache. |
 
-## 4. Missing kernel pieces
+## 4. Missing kernel pieces (the GraphQL proposal)
 
-Every type and field below is proposed. The names follow the schema's conventions (camelCase fields, `Int` ids,
+Every type and field below is proposed. Section 6 says which of them the kernel's API contract now covers (prices,
+the basket, merge, checkout, orders) and which it does not (a basket's country and currency, a choice of shipping
+methods, receipts, B2B); the GraphQL client (`createGraphQLCommerceClient`) and the mock's option `shop` keep the
+proposal for those. The names follow the schema's conventions (camelCase fields, `Int` ids,
 error codes of `expGraphQLError`). `Money` is exact: integer minor units, never a float.
 
 ```graphql
@@ -483,5 +492,87 @@ by introspection.
 * VAT: gross from net and net from gross like `eZSimplePrice`, discounts, line totals like `eZOrder`, VAT lines,
   and the VAT rule choice of `eZDefaultVATHandler` for rules the application supplies.
 * Prices from `Price` and `[CurrencyPrice]` values, options' `additionalPrice`.
-* Everything else (basket, checkout, orders, shipping, B2B) through the proposed API: each call checks the pieces the
-  site offers and throws `KernelPieceMissingError` naming the piece and its signature when one is missing.
+* Products, prices, the basket, merge at sign-in, checkout and orders through the API contract (section 6), the
+  default client `createCommerceClient`.
+* Shipping methods, a basket's country and currency, receipts and B2B through the GraphQL proposal
+  (`createGraphQLCommerceClient`): each call checks the pieces the site offers and throws `KernelPieceMissingError`
+  naming the piece and its signature when one is missing. B2B has no kernel PR.
+
+## 6. The kernel's API contract: the feature set `commerce`
+
+Kernel PRs #420 and #422 (open, stacked on the headless feature-set series; a site switches the set on with
+`rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`). The operations, below `/api/content/v1/commerce`, and
+what the contract client makes of each:
+
+| Operation | REST | Policy | `CommerceClient` |
+|---|---|---|---|
+| `commerce.products` | `GET /products?parentNodeId&q&sort&currency&limit&offset` | public | `products(query)` |
+| `commerce.product` | `GET /products/{nodeId}?currency` | public | `productPrice(product)`, `productPrices(products)` |
+| `commerce.basket.create` | `POST /basket` | `shop/buy` | `createBasket()`: anonymous, a new basket and its token; signed in, the user's |
+| `commerce.basket.get` | `GET /basket` | `shop/buy` | `basket(ref)`; `mergeBasket(token)` for a signed-in user |
+| `commerce.basket.add` | `POST /basket/lines` `{nodeId, quantity, options}` | `shop/buy` | `addItem` |
+| `commerce.basket.update` | `PATCH /basket/lines/{lineId}` `{quantity}` (0 removes) | `shop/buy` | `updateItem` |
+| `commerce.basket.remove` | `DELETE /basket/lines/{lineId}` | `shop/buy` | `removeItem` |
+| `commerce.checkout.start` | `POST /checkout` (account and address) | `shop/buy` | `checkout`, step 1: the temporary order, `review` |
+| `commerce.checkout.confirm` | `POST /checkout/confirm` | `shop/buy` | `checkout`, step 3: `placed`, or `payment` with an https `redirectUrl` |
+| `commerce.checkout.cancel` | `POST /checkout/cancel` | `shop/buy` | `checkout`, when the total changed |
+| `commerce.orders`, `commerce.order` | `GET /orders`, `GET /orders/{orderId}` | signed-in | `orders`, `order` |
+| `commerce.wishlist.*` | `GET /wishlist`, `POST /wishlist/items`, `DELETE /wishlist/items/{itemId}` | signed-in | through `@exponentialcms/api` directly |
+
+**Baskets.** An anonymous client calls `commerce.basket.create` once and sends the `token` back in the header
+`X-Exponential-Basket` (`BASKET_HEADER`). The token is `<32 hex id>.<32 hex HMAC>`, signed with the site's secret
+`api_basket_signing`; the session key of the basket is derived from it and never handed out. A signed-in user has one
+API basket; a signed-in request that also sends a token moves the token's lines into the user's basket and removes
+the token's basket (`mergeBasket`). A basket expires like a session basket (`site.ini [Session] SessionTimeout` after
+its last use). The BFF of `/server` keeps the token exactly as in section 2: in its store, never in the browser.
+
+**Products by node.** The contract addresses a product by its node. `addItem` and `productPrice` take `{ nodeId }`,
+or a content id, which the client turns into the main node with `GET /content/{contentId}` of the core contract
+(`mainLocationId`) or with `nodeIdOf` of its options (a front end that reads content over GraphQL asks for its
+location there).
+
+**Checkout.** The contract has no `expectedTotal` and no idempotency key. The client keeps both rules of section 2 in
+three calls: `commerce.checkout.start` makes the temporary order and runs the shop's confirm step (shipping,
+discounts), nothing is charged; the client compares its `totalIncVat` with the total the customer saw and, when it
+differs, cancels the checkout and throws `PriceChangedError` with the new total; only then `commerce.checkout.confirm`
+runs the shop's checkout. A basket has one temporary order, so a second attempt on the same basket confirms the same
+order (a double click places one order). The order completes on the gateway's callback, never because a browser
+comes back; until then the basket answers `checkoutOrderId` and refuses changes (409 `checkout_running`). A
+`redirectUrl` is answered only when the gateway gives an https address; the client then checks it against
+`paymentHosts`.
+
+**Values.** The contract's amounts are numbers rounded to 4 digits (`expCommerceExport::num()`); the client reads them
+as exact `Money` in the currency's minor units (`parseMoney`, half away from zero, as `eZOrder` rounds a line). A
+line's unit prices include the discount; the client derives the undiscounted unit from the discount percent. The
+contract has no basket id, buyer country, price source, price list, notices or receipt token: `id` is `''`,
+`country` `null`, `source` `PRICE`, `notices` `[]`, `receiptToken` `''`; it adds `vatKnown` and `checkoutOrderId`. An
+order is answered without its account (personal data); the order of a checkout has it.
+
+**Problems → errors.** Every refusal is an RFC 9457 problem document (`application/problem+json`, `code`). The client
+throws `CommerceError` (`status`, `code`, `errors`), and `BasketGoneError` for the three codes that mean the basket
+itself is gone; `isBasketGone(error)` answers the same for the GraphQL proposal's `BASKET_NOT_FOUND`.
+
+| Status, code | When | The BFF answers |
+|---|---|---|
+| 401 `basket_token_invalid` | a forged token (or the site's secret changed) | replaces the token once (`BasketGoneError`) |
+| 401 `basket_token_required` | a basket change without a token | replaces the token once (`BasketGoneError`) |
+| 404 `basket_gone` | the token's basket expired or was checked out | replaces the token once (`BasketGoneError`) |
+| 404 `not_found` | no readable product at the node, a line of another basket, another customer's order | 404 `not_found` |
+| 409 `checkout_running` | a basket change while a checkout runs | 409 `checkout_running` |
+| 409 `basket_empty`, `no_checkout` | checkout of an empty basket; confirm or cancel without a running checkout | 400 `empty_basket`, 409 `no_checkout` |
+| 401 `sign_in_required` | an anonymous checkout where `shop.ini AllowGuestCheckout` is not `true` | 401 `sign_in_required` |
+| 401 `unauthorized`, 403 `forbidden` | the policy (`shop/buy`, a signed-in user) | 403 `forbidden` |
+| 403 `insufficient_scope` | an API key without `read` (reads) or `edit` (changes) | 502 `upstream_error` (`onError`: a configuration fault) |
+| 422 `invalid` | the input schema (`errors[]`: `/quantity: less than 1`, `/price: not allowed here`), an option that does not exist | 400 `invalid_input` |
+| 429 `rate_limited` | the site's limits | 429 `rate_limited` |
+
+The reference document of `@exponentialcms/api` does not list 409 and 422 for these operations yet, and the codes
+above are not in its `Problem.code` enum yet: the kernel answers them, but the operations do not name their problems
+(the `problems` key that #419 uses for `formsSubmit`).
+
+**What the contract does not have.** `basketTerms` (a basket's country and currency: VAT is the rule of `*` or a
+fixed VAT type, the currency the shop's), `shipping` (a choice of methods: the shop's shipping handler adds its cost
+to `totals`), `receipts` (`orderByReceipt`), and B2B: `companies` (company accounts, price lists, approval) and
+`quotes`. B2B has no kernel PR; its API is the proposal of section 4, served by `createGraphQLCommerceClient` and the
+mock's option `shop`. The contract's prices carry the kernel's only customer-specific pricing: the discount percent of
+the discount rules of the user and their groups.
