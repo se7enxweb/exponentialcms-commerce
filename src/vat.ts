@@ -35,8 +35,8 @@ function invert(a: Ratio): Ratio {
   return { n: a.d, d: a.n };
 }
 
-function toMoney(value: Ratio, like: Money, type: RoundingType): Money {
-  return money(Number(roundRatio(value, like.fractionDigits, type)), like.currency, like.fractionDigits);
+function toMoney(value: Ratio, like: Money, type: RoundingType, digits = like.fractionDigits): Money {
+  return money(Number(roundRatio(value, digits, type)), like.currency, digits);
 }
 
 /** The terms of a price: its VAT, whether the stored amount includes it, and the buyer's discount. */
@@ -49,6 +49,12 @@ export interface PriceTerms {
   discountPercent?: Percent;
   /** How results are rounded to the currency's digits (default round, half away from zero). */
   rounding?: RoundingType;
+  /**
+   * Round order lines as the kernel does: `eZOrder` rounds every line to two digits (`round(x, 2)`) whatever the
+   * currency, so a line in JPY or KWD comes out with two fraction digits. Used by {@link lineTotal}; default false
+   * (the currency's own digits).
+   */
+  kernelOrderRounding?: boolean;
 }
 
 /** A unit price in all its forms, each rounded once from the exact value. */
@@ -115,7 +121,9 @@ export interface LineTotal {
 
 /**
  * The total of a line like `eZOrder`: `quantity * unit price * (100 - discount) / 100`, with VAT added or taken out,
- * rounded once (net and gross each; VAT is their difference).
+ * rounded once (net and gross each; VAT is their difference) to the currency's digits. The kernel itself rounds order
+ * lines to two digits for every currency (`round(x, 2)` in eZOrder); pass `kernelOrderRounding: true` to get exactly
+ * that (for EUR and USD both agree).
  *
  * @example
  * ```ts
@@ -129,8 +137,9 @@ export function lineTotal(unitPrice: Money, quantity: number, terms: PriceTerms)
   if (!Number.isSafeInteger(quantity) || quantity < 0) throw new RangeError(`a quantity is a whole number of 0 or more: ${quantity}`);
   const type = terms.rounding ?? 'round';
   const factor = times({ n: BigInt(quantity), d: 1n }, minus(percentRatio(terms.discountPercent ?? 0)));
-  const net = toMoney(times(exactNet(unitPrice, terms), factor), unitPrice, type);
-  const gross = toMoney(times(exactGross(unitPrice, terms), factor), unitPrice, type);
+  const digits = terms.kernelOrderRounding ? 2 : unitPrice.fractionDigits;
+  const net = toMoney(times(exactNet(unitPrice, terms), factor), unitPrice, type, digits);
+  const gross = toMoney(times(exactGross(unitPrice, terms), factor), unitPrice, type, digits);
   return {
     quantity,
     vatPercent: terms.vatPercent === -1 ? 0 : terms.vatPercent,

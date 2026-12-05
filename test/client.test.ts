@@ -183,3 +183,23 @@ test('client: B2B: company, price list, approval and quotes', { skip: SKIP }, as
   assert.equal(fromQuote.quoteId, quote.id);
   assert.equal(fromQuote.totalNet.minor, 1500);
 });
+
+test('client: duplicate option fields, payment hosts and headers for every request', async () => {
+  const seen: { headers: Record<string, string> | undefined }[] = [];
+  const client = {
+    request: async (_document: string, _variables?: Record<string, unknown>, options?: { headers?: Record<string, string> }) => {
+      seen.push({ headers: options?.headers });
+      return { checkout: { receiptToken: 'r', order: {}, payment: { gateway: 'x', redirectUrl: 'https://evil.example.org/pay', clientSecret: null } } } as never;
+    },
+  };
+  const shop = createCommerceClient({ client, pieces: ALL, paymentHosts: ['pay.example.com'] });
+  await assert.rejects(shop.addItem({ contentId: 1, options: [{ attribute: 'size', optionId: 1 }, { attribute: 'size', optionId: 2 }] }), /chosen once/);
+  const result = await shop.withHeaders({ 'X-Forwarded-For': '198.51.100.1' }).checkout({ account: ACCOUNT, expectedTotal: '1.00' });
+  assert.equal(result.payment?.redirectUrl, null);
+  assert.equal(result.payment?.blockedRedirectUrl, 'https://evil.example.org/pay');
+  assert.deepEqual(seen.at(-1)?.headers, { 'X-Forwarded-For': '198.51.100.1' });
+  await shop.checkout({ account: ACCOUNT, expectedTotal: '1.00' });
+  assert.equal(seen.at(-1)?.headers, undefined);
+  assert.equal(isSafePaymentUrl('https://pay.example.com/x', ['pay.example.com']), true);
+  assert.equal(isSafePaymentUrl('https://pay.example.com.evil.org/x', ['pay.example.com']), false);
+});

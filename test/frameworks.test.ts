@@ -120,3 +120,30 @@ test('vue: useBasket follows the store and stops with its scope', async () => {
   const loose = useVueBasket(store);
   assert.equal((loose.state.value.basket as { itemCount: number } | null)?.itemCount, 9);
 });
+
+test('store: one idempotency key per checkout attempt, sent again on a retry after a failure without an answer', async () => {
+  const keys: string[] = [];
+  let fail = 2;
+  const basket = { id: 'b1', itemCount: 1, totalGross: { currency: 'EUR', minor: 1999, fractionDigits: 2 } };
+  const store = createBasketStore({
+    fetch: async (url, init) => {
+      if (url.endsWith('/basket')) return new Response(JSON.stringify({ basket }));
+      keys.push((JSON.parse(String(init.body)) as { idempotencyKey: string }).idempotencyKey);
+      if (fail-- > 0) return fail === 1 ? new Response('{"error":"upstream_error"}', { status: 502 }) : Promise.reject(new TypeError('network'));
+      return new Response(JSON.stringify({ receiptToken: 'r', order: {}, payment: null }));
+    },
+  });
+  await store.load();
+  await assert.rejects(store.checkout(ACCOUNT), /upstream_error/);
+  await store.load();
+  await assert.rejects(store.checkout(ACCOUNT), /network/);
+  await store.load();
+  await store.checkout(ACCOUNT);
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 1);
+  // a new attempt after success gets a new key
+  await store.load();
+  fail = 0;
+  await store.checkout(ACCOUNT);
+  assert.notEqual(keys.at(-1), keys[0]);
+});

@@ -52,6 +52,7 @@ export function shopMock(shop: Record<string, unknown> = {}): MockServer {
     keys: [
       ...[20, 21, 30, 31].map((userId) => ({ key: `token-${userId}`, userId, scopes: ['graphql:read', 'graphql:write'] })),
       { key: 'expk_introspect', userId: 14, scopes: ['graphql:read'] },
+      { key: 'expk_bff', userId: 10, scopes: ['graphql:read', 'graphql:write', 'shop:proxy'] },
     ],
     shop: { ...SHOP, ...shop },
   };
@@ -63,7 +64,11 @@ export function shopAvailable(): boolean {
   return shopMock().schema.getMutationType()?.getFields()['basketCreate'] !== undefined;
 }
 
-export const SKIP = shopAvailable() ? false : 'the installed @exponentialcms/mock has no shop option yet';
+/**
+ * The end-to-end tests need the mock's shop and fail without it (CI must notice an old pin). Only an explicit
+ * EXPONENTIAL_COMMERCE_SKIP_E2E=1 skips them, for a local run against an older mock.
+ */
+export const SKIP = shopAvailable() || process.env['EXPONENTIAL_COMMERCE_SKIP_E2E'] !== '1' ? false : 'EXPONENTIAL_COMMERCE_SKIP_E2E=1 and the installed @exponentialcms/mock has no shop';
 
 export function clientOf(mock: MockServer, key?: string): ExponentialClient {
   return createClient({

@@ -12,25 +12,44 @@ import type { Basket, CheckoutAccount } from './types.js';
 /** Where the BFF keeps basket tokens, by the browser's opaque session id. */
 export interface BasketTokenStore {
   get(sessionId: string): Promise<string | undefined> | string | undefined;
-  set(sessionId: string, token: string, ttlSeconds: number): Promise<void> | void;
+  /**
+   * Keeps a token. `owner` is the client the session was made for (its address, see `clientAddress`): a store with
+   * limits counts entries per owner, so one client cannot push out the baskets of others.
+   */
+  set(sessionId: string, token: string, ttlSeconds: number, owner?: string): Promise<void> | void;
   delete(sessionId: string): Promise<void> | void;
+}
+
+/** The store is full and will not push out other clients' baskets (the BFF answers 503). */
+export class BasketStoreFullError extends Error {
+  constructor() {
+    super('the basket store is full');
+    this.name = 'BasketStoreFullError';
+  }
 }
 
 /**
  * An in-memory {@link BasketTokenStore} for one server process (tests, a single instance). Entries expire after
- * their TTL; the oldest go first above `maxEntries`. Use a shared store (Redis, a database) with several instances.
+ * their TTL. Eviction cannot be used against other clients: an owner above `maxPerOwner` loses its own oldest
+ * entry, and a full store (after dropping expired entries) refuses a new entry with {@link BasketStoreFullError}
+ * instead of dropping someone else's. Use a shared store (Redis, a database) with several instances.
  *
  * @example
  * ```ts
  * import { memoryBasketStore } from '@exponentialcms/commerce/server';
  *
- * const store = memoryBasketStore({ maxEntries: 50_000 });
+ * const store = memoryBasketStore({ maxEntries: 50_000, maxPerOwner: 20 });
  * ```
  */
-export function memoryBasketStore(options: { maxEntries?: number; now?: () => number } = {}): BasketTokenStore {
+export function memoryBasketStore(options: { maxEntries?: number; maxPerOwner?: number; now?: () => number } = {}): BasketTokenStore {
   const max = options.maxEntries ?? 10_000;
+  const perOwner = options.maxPerOwner ?? 20;
   const now = options.now ?? Date.now;
-  const entries = new Map<string, { token: string; expires: number }>();
+  const entries = new Map<string, { token: string; expires: number; owner: string }>();
+  const dropExpired = (): void => {
+    const time = now();
+    for (const [id, entry] of entries) if (entry.expires <= time) entries.delete(id);
+  };
   return {
     get(id) {
       const entry = entries.get(id);
@@ -41,19 +60,30 @@ export function memoryBasketStore(options: { maxEntries?: number; now?: () => nu
       }
       return entry.token;
     },
-    set(id, token, ttl) {
+    set(id, token, ttl, owner = '') {
+      const existing = entries.get(id);
       entries.delete(id);
-      entries.set(id, { token, expires: now() + ttl * 1000 });
-      while (entries.size > max) {
-        const oldest = entries.keys().next().value;
-        if (oldest === undefined) break;
-        entries.delete(oldest);
-      }
+      const mine = [...entries].filter(([, e]) => e.owner === owner);
+      // the owner's own oldest entries make room for its new one
+      for (const [oldId] of mine.slice(0, Math.max(0, mine.length - perOwner + 1))) entries.delete(oldId);
+      if (!existing && entries.size >= max) dropExpired();
+      if (!existing && entries.size >= max) throw new BasketStoreFullError();
+      entries.set(id, { token, expires: now() + ttl * 1000, owner });
     },
     delete(id) {
       entries.delete(id);
     },
   };
+}
+
+/** Requests per client and minute the handler accepts (in memory, per instance). */
+export interface CommerceRateLimits {
+  /** New baskets per client and minute (default 10). */
+  basketsPerMinute?: number;
+  /** All requests per client and minute (default 120). */
+  requestsPerMinute?: number;
+  /** Clients tracked at once (default 10 000; the oldest window is forgotten first). */
+  maxClients?: number;
 }
 
 /** Options of {@link createCommerceHandler}. */
@@ -68,16 +98,31 @@ export interface CommerceHandlerOptions {
   basePath?: string;
   /** Origins allowed to send changes (default: the request's own origin). */
   allowedOrigins?: string[];
-  /** The cookie's name (default exp_basket). */
+  /** The cookie's name (default `__Host-exp_basket`; `exp_basket` when `secureCookie` is false). */
   cookieName?: string;
   /** Seconds a basket is kept (default 30 days, the proposed ApiBasketTTL). */
   ttlSeconds?: number;
   /** Mark the cookie Secure (default true; false only for http://localhost in development). */
   secureCookie?: boolean;
-  /** The largest request body in bytes (default 16 384). */
+  /** The largest request body in bytes (default 16 384), counted on the stream. */
   maxBodyBytes?: number;
+  /**
+   * The visitor's address, from your server (the socket, or a proxy header your own proxy sets). It keys the rate
+   * limits and the store's per-client cap. Without it every visitor counts as one client.
+   */
+  clientAddress?: (request: Request) => string | undefined;
+  /**
+   * Pass the visitor address to the site (`X-Forwarded-For`), so the site's per-caller limits count visitors. Only
+   * with a key that has the proposed scope `shop:proxy` (the piece `trustedProxy`); a site ignores the header
+   * otherwise. Default false.
+   */
+  forwardClientAddress?: boolean;
+  /** Per-client limits; false switches them off. */
+  rateLimits?: CommerceRateLimits | false;
   /** Told about errors the browser gets only as a code (log them; never log bodies). */
   onError?: (error: unknown) => void;
+  /** The clock (tests). */
+  now?: () => number;
 }
 
 const SESSION_ID = /^[A-Za-z0-9_-]{43}$/;
@@ -122,15 +167,39 @@ function cookieOf(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+/** Reads a body of at most `maxBytes`, counting the stream (a chunked body has no Content-Length). */
+async function readLimited(request: Request, maxBytes: number): Promise<string> {
+  const length = Number(request.headers.get('content-length') ?? '0');
+  if (length > maxBytes) throw new HttpError(413, 'body_too_large');
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new HttpError(413, 'body_too_large');
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 type Body = Record<string, unknown>;
 
 async function readBody(request: Request, maxBytes: number, allowed: readonly string[]): Promise<Body> {
   const type = request.headers.get('content-type') ?? '';
   if (!/^application\/json\s*(;|$)/i.test(type)) throw new HttpError(415, 'json_required');
-  const length = Number(request.headers.get('content-length') ?? '0');
-  if (length > maxBytes) throw new HttpError(413, 'body_too_large');
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > maxBytes) throw new HttpError(413, 'body_too_large');
+  const text = await readLimited(request, maxBytes);
   let body: unknown;
   try {
     body = text === '' ? {} : JSON.parse(text);
@@ -160,12 +229,17 @@ function str(value: unknown, field: string): string {
 function optionList(value: unknown): { attribute: string; optionId: number }[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value) || value.length > 50) throw new HttpError(400, 'invalid_field', { field: 'options' });
-  return value.map((o: unknown) => {
+  const list = value.map((o: unknown) => {
     if (!o || typeof o !== 'object') throw new HttpError(400, 'invalid_field', { field: 'options' });
     const entry = o as Record<string, unknown>;
-    for (const key of Object.keys(entry)) if (key !== 'attribute' && key !== 'optionId') throw new HttpError(400, 'unknown_field', { field: `options.${key}` });
+    for (const key of Object.keys(entry)) {
+      if (PRICE_FIELDS.has(key.toLowerCase()) || key.toLowerCase() === 'additional') throw new HttpError(400, 'price_fields_refused', { field: `options.${key}` });
+      if (key !== 'attribute' && key !== 'optionId') throw new HttpError(400, 'unknown_field', { field: `options.${key}` });
+    }
     return { attribute: str(entry['attribute'], 'options.attribute'), optionId: int(entry['optionId'], 'options.optionId') };
   });
+  if (new Set(list.map((o) => o.attribute)).size !== list.length) throw new HttpError(400, 'duplicate_option', { field: 'options' });
+  return list;
 }
 
 function accountOf(value: unknown): CheckoutAccount {
@@ -188,20 +262,40 @@ function accountOf(value: unknown): CheckoutAccount {
   };
 }
 
+/** The `extensions.code` and `extensions.reason` of the first error of a GraphQL answer. */
+function graphqlReason(error: unknown): { code: unknown; reason: string | undefined } | undefined {
+  if (!(error instanceof ExponentialGraphQLError)) return undefined;
+  const ext = (error.errors[0]?.extensions ?? {}) as Record<string, unknown>;
+  return { code: ext['code'], reason: typeof ext['reason'] === 'string' ? ext['reason'] : undefined };
+}
+
+/** The site says the basket itself is gone (unknown or expired token, checked out, merged): `BASKET_NOT_FOUND`. */
+function basketGone(error: unknown): boolean {
+  const r = graphqlReason(error);
+  return r?.code === 'NOT_FOUND' && r.reason === 'BASKET_NOT_FOUND';
+}
+
+/** The browser gets a code and never an internal message; `onError` sees the error. */
 function mapError(error: unknown, onError: ((error: unknown) => void) | undefined): Response {
   if (error instanceof HttpError) return json(error.status, { error: error.code, ...error.extra });
   if (error instanceof KernelPieceMissingError) return json(501, { error: 'kernel_piece_missing', piece: error.piece });
   if (error instanceof PriceChangedError) return json(409, { error: 'price_changed', totalGross: error.totalGross ?? null });
-  if (error instanceof RangeError || error instanceof TypeError) return json(400, { error: 'invalid_input', message: error.message });
+  if (error instanceof BasketStoreFullError) {
+    onError?.(error);
+    return json(503, { error: 'busy' }, { 'Retry-After': '60' });
+  }
+  if (error instanceof RangeError || error instanceof TypeError) {
+    onError?.(error);
+    return json(400, { error: 'invalid_input' });
+  }
   if (error instanceof ExponentialRateLimitError) return json(429, { error: 'rate_limited' }, error.retryAfterMs === undefined ? {} : { 'Retry-After': String(Math.ceil(error.retryAfterMs / 1000)) });
-  if (error instanceof ExponentialGraphQLError) {
-    const ext = (error.errors[0]?.extensions ?? {}) as Record<string, unknown>;
-    const reason = typeof ext['reason'] === 'string' ? ext['reason'] : undefined;
-    switch (ext['code']) {
+  const r = graphqlReason(error);
+  if (r) {
+    switch (r.code) {
       case 'NOT_FOUND':
-        return json(404, { error: 'not_found' });
+        return json(404, { error: r.reason === 'BASKET_NOT_FOUND' ? 'basket_gone' : 'not_found' });
       case 'BAD_USER_INPUT':
-        return json(400, { error: 'invalid_input', ...(reason ? { reason } : {}) });
+        return json(400, { error: 'invalid_input', ...(r.reason && /^[A-Z_]{1,40}$/.test(r.reason) ? { reason: r.reason } : {}) });
       case 'FORBIDDEN':
         return json(403, { error: 'forbidden' });
       case 'RATE_LIMITED':
@@ -212,6 +306,28 @@ function mapError(error: unknown, onError: ((error: unknown) => void) | undefine
   }
   onError?.(error);
   return json(502, { error: 'upstream_error' });
+}
+
+/** Fixed one-minute windows per client, at most `maxClients` tracked (the oldest window is forgotten first). */
+function rateLimiter(limits: CommerceRateLimits, now: () => number) {
+  const maxClients = limits.maxClients ?? 10_000;
+  const windows = new Map<string, { start: number; requests: number; baskets: number }>();
+  return (client: string, kind: 'request' | 'basket'): boolean => {
+    const time = now();
+    let w = windows.get(client);
+    if (!w || time - w.start >= 60_000) {
+      windows.delete(client);
+      w = { start: time, requests: 0, baskets: 0 };
+      windows.set(client, w);
+      while (windows.size > maxClients) {
+        const oldest = windows.keys().next().value;
+        if (oldest === undefined) break;
+        windows.delete(oldest);
+      }
+    }
+    if (kind === 'request') return ++w.requests <= (limits.requestsPerMinute ?? 120);
+    return ++w.baskets <= (limits.basketsPerMinute ?? 10);
+  };
 }
 
 /**
@@ -226,7 +342,8 @@ function mapError(error: unknown, onError: ((error: unknown) => void) | undefine
  * `POST /checkout` {account, expectedTotal, idempotencyKey}, `GET /orders`, `GET /orders/:id` (signed in).
  *
  * Every change must come from an allowed origin (`Origin`, else `Sec-Fetch-Site: same-origin`) with a JSON body; a
- * body with a price, total, discount or VAT field is refused.
+ * body with a price, total, discount or VAT field is refused. A cookie the handler did not issue (an id it has no
+ * basket for) is never adopted: a new basket always gets a new random id.
  *
  * @example
  * ```ts
@@ -241,12 +358,20 @@ function mapError(error: unknown, onError: ((error: unknown) => void) | undefine
  */
 export function createCommerceHandler(options: CommerceHandlerOptions): (request: Request) => Promise<Response | undefined> {
   const base = (options.basePath ?? '/api/shop').replace(/\/+$/, '');
-  const cookieName = options.cookieName ?? 'exp_basket';
+  const secure = options.secureCookie ?? true;
+  const cookieName = options.cookieName ?? (secure ? '__Host-exp_basket' : 'exp_basket');
+  if (cookieName.startsWith('__Host-') && !secure) throw new TypeError('a __Host- cookie needs secureCookie');
   const ttl = options.ttlSeconds ?? 30 * 24 * 3600;
   const maxBody = options.maxBodyBytes ?? 16_384;
-  const secure = options.secureCookie ?? true;
-  /** Basket creation in flight per session id: two first changes at once share one basket. */
-  const creating = new Map<string, Promise<string>>();
+  const now = options.now ?? Date.now;
+  const allow = options.rateLimits === false ? undefined : rateLimiter(options.rateLimits ?? {}, now);
+  /**
+   * Replacing the token of an existing session: two requests that find it gone at once share one new basket. (A
+   * browser's first change has no session yet; `createBasketStore` sends one change at a time, so a page makes one
+   * basket. Two tabs whose very first changes cross each other can make two; the cookie set last wins and the other
+   * basket expires unused.)
+   */
+  const replacing = new Map<string, Promise<string>>();
 
   const setCookie = (id: string): string => `${cookieName}=${id}; Path=/; Max-Age=${ttl}; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
   const clearCookie = (): string => `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`;
@@ -271,60 +396,86 @@ export function createCommerceHandler(options: CommerceHandlerOptions): (request
       return response;
     };
     try {
+      const address = options.clientAddress?.(request);
+      const client = address ?? 'unknown';
+      if (allow && !allow(client, 'request')) throw new HttpError(429, 'rate_limited');
       if (method !== 'GET' && method !== 'HEAD' && !originAllowed(request)) throw new HttpError(403, 'origin_refused');
       const user = await options.userCommerce?.(request);
-      const shop = user ?? options.commerce;
-      let sessionId = cookieOf(request, cookieName);
+      const anonymous = options.forwardClientAddress && address ? options.commerce.withHeaders({ 'X-Forwarded-For': address }) : options.commerce;
+      const shop = user ?? anonymous;
+      const cookieId = cookieOf(request, cookieName);
+      // a session exists only when the store has a basket for the cookie's id: an unknown id is never adopted
+      let sessionId: string | undefined;
+      let token: string | undefined;
+      if (!user && cookieId) {
+        token = await options.store.get(cookieId);
+        if (token) sessionId = cookieId;
+      }
 
-      const currentToken = async (): Promise<string | undefined> => (user || !sessionId ? undefined : await options.store.get(sessionId));
-      const ensureToken = async (): Promise<string | undefined> => {
+      const forget = async (): Promise<void> => {
+        if (sessionId) await options.store.delete(sessionId);
+        sessionId = undefined;
+        token = undefined;
+        cookies.push(clearCookie());
+      };
+      /** A new basket under a new random session id (never the cookie's). */
+      const createSession = async (): Promise<string> => {
+        if (allow && !allow(client, 'basket')) throw new HttpError(429, 'rate_limited');
+        const created = await anonymous.createBasket();
+        if (!created.token) throw new HttpError(502, 'upstream_error');
+        const id = randomId();
+        await options.store.set(id, created.token, ttl, client);
+        sessionId = id;
+        token = created.token;
+        cookies.push(setCookie(id));
+        return created.token;
+      };
+      /** The token to change: the session's, or a new basket's when there is none or the site says it is gone. */
+      const ensureToken = async (replace: boolean): Promise<string | undefined> => {
         if (user) return undefined;
-        const found = await currentToken();
-        if (found) return found;
-        const id = sessionId ?? randomId();
-        let pending = creating.get(id);
+        if (token && !replace) return token;
+        if (!sessionId) return createSession();
+        const key = sessionId;
+        let pending = replacing.get(key);
         if (!pending) {
           pending = (async () => {
-            const created = await options.commerce.createBasket();
-            if (!created.token) throw new HttpError(502, 'no_basket_token');
-            await options.store.set(id, created.token, ttl);
+            const created = await anonymous.createBasket();
+            if (!created.token) throw new HttpError(502, 'upstream_error');
+            await options.store.set(key, created.token, ttl, client);
             return created.token;
           })();
-          creating.set(id, pending);
+          replacing.set(key, pending);
           void pending.then(
-            () => creating.delete(id),
-            () => creating.delete(id),
+            () => replacing.delete(key),
+            () => replacing.delete(key),
           );
         }
-        const token = await pending;
-        if (id !== sessionId) {
-          sessionId = id;
-          cookies.push(setCookie(id));
-        }
+        token = await pending;
         return token;
       };
-      /** Runs a change on the basket; a token the server no longer knows (expired) is replaced once. */
-      const change = async (run: (token: string | undefined) => Promise<Basket>): Promise<Basket> => {
-        const token = await ensureToken();
+      /**
+       * Runs a change. Only BASKET_NOT_FOUND (the basket itself is gone) replaces the token, once, and only for
+       * changes that make sense on a new basket (`recreate`); a missing item or content never touches the basket.
+       */
+      const change = async (run: (t: string | undefined) => Promise<Basket>, recreate: boolean): Promise<Basket> => {
+        const current = await ensureToken(false);
         try {
-          return await run(token);
+          return await run(current);
         } catch (error) {
-          const expired = token !== undefined && error instanceof ExponentialGraphQLError && error.errors[0]?.extensions?.code === 'NOT_FOUND';
-          if (!expired || !sessionId) throw error;
-          await options.store.delete(sessionId);
-          return run(await ensureToken());
+          if (user || current === undefined || !basketGone(error)) throw error;
+          if (!recreate) {
+            await forget();
+            throw error;
+          }
+          return run(await ensureToken(true));
         }
       };
       const parts = path.split('/').filter(Boolean);
 
       if (method === 'GET' && path === '/basket') {
-        const token = await currentToken();
         if (!user && !token) return answer(200, { basket: null });
         const basket = await shop.basket({ token });
-        if (!basket && sessionId && !user) {
-          await options.store.delete(sessionId);
-          cookies.push(clearCookie());
-        }
+        if (!basket && !user) await forget();
         return answer(200, { basket });
       }
       if (method === 'POST' && path === '/basket/items') {
@@ -332,47 +483,60 @@ export function createCommerceHandler(options: CommerceHandlerOptions): (request
         const contentId = int(body['contentId'], 'contentId');
         const quantity = body['quantity'] === undefined ? 1 : int(body['quantity'], 'quantity');
         const opts = optionList(body['options']);
-        return answer(200, { basket: await change((token) => shop.addItem({ token, contentId, quantity, ...(opts ? { options: opts } : {}) })) });
+        return answer(200, { basket: await change((t) => shop.addItem({ token: t, contentId, quantity, ...(opts ? { options: opts } : {}) }), true) });
       }
       if (parts[0] === 'basket' && parts[1] === 'items' && parts.length === 3 && (method === 'PATCH' || method === 'DELETE')) {
-        const itemId = Number(parts[2]);
         if (!/^\d{1,9}$/.test(parts[2] ?? '')) throw new HttpError(404, 'not_found');
-        if (!user && !(await currentToken())) throw new HttpError(404, 'not_found');
-        if (method === 'DELETE') return answer(200, { basket: await change((token) => shop.removeItem({ token, itemId })) });
-        const body = await readBody(request, maxBody, ['quantity']);
-        const quantity = int(body['quantity'], 'quantity');
-        return answer(200, { basket: await change((token) => shop.updateItem({ token, itemId, quantity })) });
+        const itemId = Number(parts[2]);
+        if (!user && !token) throw new HttpError(404, 'basket_gone');
+        if (method === 'DELETE') return answer(200, { basket: await change((t) => shop.removeItem({ token: t, itemId }), false) });
+        const quantity = int((await readBody(request, maxBody, ['quantity']))['quantity'], 'quantity');
+        return answer(200, { basket: await change((t) => shop.updateItem({ token: t, itemId, quantity }), false) });
       }
       if (method === 'PUT' && path === '/basket/country') {
         const country = str((await readBody(request, maxBody, ['country']))['country'], 'country');
-        return answer(200, { basket: await change((token) => shop.setCountry({ token, country })) });
+        return answer(200, { basket: await change((t) => shop.setCountry({ token: t, country }), true) });
       }
       if (method === 'PUT' && path === '/basket/currency') {
         const currency = str((await readBody(request, maxBody, ['currency']))['currency'], 'currency');
-        return answer(200, { basket: await change((token) => shop.setCurrency({ token, currency })) });
+        return answer(200, { basket: await change((t) => shop.setCurrency({ token: t, currency }), true) });
       }
       if (method === 'PUT' && path === '/basket/shipping') {
         const methodId = str((await readBody(request, maxBody, ['methodId']))['methodId'], 'methodId');
-        return answer(200, { basket: await change((token) => shop.setShipping({ token, methodId })) });
+        if (!user && !token) throw new HttpError(404, 'basket_gone');
+        return answer(200, { basket: await change((t) => shop.setShipping({ token: t, methodId }), false) });
       }
       if (method === 'GET' && path === '/basket/shipping-methods') {
-        const token = await currentToken();
         if (!user && !token) return answer(200, { methods: [] });
-        return answer(200, { methods: await shop.shippingMethods({ token }) });
+        try {
+          return answer(200, { methods: await shop.shippingMethods({ token }) });
+        } catch (error) {
+          if (!user && basketGone(error)) {
+            await forget();
+            return answer(200, { methods: [] });
+          }
+          throw error;
+        }
       }
       if (method === 'POST' && path === '/basket/merge') {
         await readBody(request, maxBody, []);
         if (!user) throw new HttpError(401, 'sign_in_required');
-        const token = sessionId ? await options.store.get(sessionId) : undefined;
-        if (!token) return answer(200, { basket: await user.basket() });
-        const basket = await user.mergeBasket(token);
-        if (sessionId) await options.store.delete(sessionId);
+        // only a basket this handler created for this browser's session (the store has it under the cookie's id)
+        const own = cookieId ? await options.store.get(cookieId) : undefined;
+        if (!own) return answer(200, { basket: await user.basket() });
+        let basket: Basket | null;
+        try {
+          basket = await user.mergeBasket(own);
+        } catch (error) {
+          if (!basketGone(error)) throw error;
+          basket = await user.basket();
+        }
+        if (cookieId) await options.store.delete(cookieId);
         cookies.push(clearCookie());
         return answer(200, { basket });
       }
       if (method === 'POST' && path === '/checkout') {
         const body = await readBody(request, maxBody, ['account', 'expectedTotal', 'idempotencyKey']);
-        const token = await currentToken();
         if (!user && !token) throw new HttpError(400, 'empty_basket');
         const result = await shop.checkout({
           token,
@@ -380,10 +544,7 @@ export function createCommerceHandler(options: CommerceHandlerOptions): (request
           expectedTotal: str(body['expectedTotal'], 'expectedTotal'),
           ...(body['idempotencyKey'] === undefined ? {} : { idempotencyKey: str(body['idempotencyKey'], 'idempotencyKey') }),
         });
-        if (!user && sessionId) {
-          await options.store.delete(sessionId);
-          cookies.push(clearCookie());
-        }
+        if (!user) await forget();
         return answer(200, result);
       }
       if (method === 'GET' && parts[0] === 'orders') {

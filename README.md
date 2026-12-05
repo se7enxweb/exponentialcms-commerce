@@ -100,11 +100,11 @@ Vue: `const { state, store } = useBasket(createBasketStore())` from `@exponentia
 | `priceWithVat`, `lineTotal`, `vatLines`, `totals` | VAT, discounts, line totals and invoice totals like the kernel |
 | `vatForCountry`, `chooseVatRule` | the VAT rule choice of `eZDefaultVATHandler` |
 | `readPrice`, `priceForCountry`, `readMultiPrice`, `multiPriceCurrencies`, `priceWithOptions` | prices of `ezprice`, `ezmultiprice` and option fields |
-| `createCommerceClient({ client, pieces })` | prices, basket, shipping, merge, checkout, orders, company, approval, quotes |
+| `createCommerceClient({ client, pieces, paymentHosts })`, `.withHeaders()` | prices, basket, shipping, merge, checkout, orders, company, approval, quotes |
 | `detectKernelPieces`, `requireKernelPiece`, `KERNEL_PIECES`, `KernelPieceMissingError` | which proposed pieces a site offers |
 | `PriceChangedError`, `isSafePaymentUrl`, `MAX_QUANTITY` | checkout refusals, payment address check |
 | `createBasketStore({ endpoint, fetch })`, `BasketRequestError` | the browser's basket over the BFF |
-| `/server`: `createCommerceHandler(options)`, `memoryBasketStore()` | the BFF routes and a token store |
+| `/server`: `createCommerceHandler(options)`, `memoryBasketStore()`, `BasketStoreFullError` | the BFF routes (limits per visitor, address forwarding) and a token store capped per visitor |
 | `/react`, `/vue`: `useBasket(store)` | the basket state in components |
 
 ## Security notes
@@ -114,16 +114,21 @@ Vue: `const { state, store } = useBasket(createBasketStore())` from `@exponentia
   does not know. Checkout sends only the total the customer saw (`expectedTotal`); the server compares it and refuses
   a changed one (`PriceChangedError`, BFF 409).
 - **The basket token never reaches the browser.** It lives in the BFF's store under a random 256-bit session id; the
-  cookie is `HttpOnly; SameSite=Lax; Secure`. Basket answers are `Cache-Control: private, no-store`, `Vary: Cookie`,
-  never with CDN tags.
+  cookie is `__Host-exp_basket` with `HttpOnly; SameSite=Lax; Secure; Path=/`. A cookie id the BFF did not issue is
+  never adopted (no session fixation), and merge at sign-in takes only this browser's own basket. Basket answers are
+  `Cache-Control: private, no-store`, `Vary: Cookie`, never with CDN tags.
 - **CSRF:** every change needs an allowed `Origin` (or `Sec-Fetch-Site: same-origin`) and a JSON body; bodies are
-  limited in size (16 KiB).
+  limited in size (16 KiB), counted on the stream.
+- **Floods:** new baskets and requests are limited per visitor (`clientAddress`), and the token store caps entries per
+  visitor and refuses rather than evicts when full. `forwardClientAddress` passes the visitor address to the site
+  with a key that has the proposed scope `shop:proxy`.
 - **IDOR:** orders are read through the signed-in user's client; the API answers `NOT_FOUND` for an order of another
   user, and the BFF answers 404.
-- **Payment redirects:** only `https:` addresses without credentials are handed on; anything else goes to
-  `blockedRedirectUrl`. Payment is confirmed server to server by the gateway, never by the browser.
-- **Errors:** upstream errors reach the browser as a code (`upstream_error`), never with details; `onError` sees them.
-  Never log request bodies: checkout carries personal data.
+- **Payment redirects:** only `https:` addresses without credentials are handed on, and only to `paymentHosts` when
+  you list them; anything else goes to `blockedRedirectUrl`. Payment is confirmed server to server by the gateway,
+  never by the browser. Checkout keys are idempotent: a retried attempt never places a second order.
+- **Errors:** the browser gets codes only (`invalid_input`, `upstream_error` ...), never an exception's message;
+  `onError` sees the error. Never log request bodies: checkout carries personal data.
 
 ## License
 

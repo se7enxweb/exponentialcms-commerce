@@ -158,12 +158,26 @@ again at checkout (`productPrice` and the basket below).
 
 1. The browser talks only to the application's server (BFF, `@exponentialcms/commerce/server`).
 2. The first change calls `basketCreate`, which answers the basket and a **basket token** (a secret, 32 random bytes
-   base64url). The BFF keeps the token in its own store, keyed by an opaque random session id in an HttpOnly,
-   SameSite=Lax, Secure cookie. The browser never sees the token, so script on the page cannot steal the basket.
+   base64url). The BFF keeps the token in its own store, keyed by an opaque random session id in a
+   `__Host-exp_basket` cookie (HttpOnly, SameSite=Lax, Secure, Path=/, no Domain, so a sibling subdomain cannot plant
+   it). The browser never sees the token, so script on the page cannot steal the basket.
+   * **Session fixation**: a cookie id the BFF has no basket for is never adopted; a new basket always gets a new
+     random id. `basketMerge` merges only the basket stored under this browser's own cookie.
+   * **One basket per browser**: the browser store sends one change at a time, so a page creates one basket. Two
+     tabs whose very first changes cross can create two; the cookie set last wins and the other basket expires
+     unused. Requests that find an existing session's basket gone at the same time share one replacement.
 3. Each change (`basketAddItem`, `basketUpdateItem`, ...) is sent with the token. The BFF accepts only content ids,
-   quantities, option ids, a country, a currency and a shipping method id from the browser: a request body with a
-   price, total, discount or VAT field is refused (400), and the answer is always the server's basket.
-4. On sign-in the BFF calls `basketMerge(token)` as the user and forgets the token.
+   quantities, option ids (each option field once), a country, a currency and a shipping method id from the browser:
+   a request body with a price, total, discount or VAT field is refused (400), bodies are limited on the stream
+   (16 KiB, also without Content-Length), and the answer is always the server's basket.
+4. **Replacing a token**: only `NOT_FOUND` with `reason: BASKET_NOT_FOUND` (the basket itself is gone: unknown or
+   expired token, checked out, merged) or a `basket(token)` of null lets the BFF replace the token, once. A
+   `NOT_FOUND` for an item (another tab removed it) or for content never touches the basket.
+5. **Limits**: per visitor (an address the application supplies), new baskets and requests per minute; the token
+   store caps entries per visitor, so one client cannot push out others' baskets, and refuses new entries when full
+   instead of evicting. With a key that has the proposed scope `shop:proxy`, the BFF passes the visitor address
+   (`X-Forwarded-For`) so the site's own per-caller limits count visitors, not the BFF.
+6. On sign-in the BFF calls `basketMerge(token)` as the user and forgets the token.
 
 ### Signed-in basket
 
@@ -177,8 +191,10 @@ signed in with the user's OAuth token (from `@exponentialcms/auth`'s BFF).
    `expectedTotal` (what the customer saw) it refuses with `BAD_USER_INPUT`, `extensions.reason = PRICE_CHANGED` and
    the client shows the new basket. Else it creates the order (temporary until paid), runs `pre_checkout`, and
    answers the order, a receipt token, and the payment step (`redirectUrl` of a redirect gateway, or the
-   `clientSecret` of an embedded one). The same idempotency key answers the same order (a double click places one
-   order).
+   `clientSecret` of an embedded one). The same idempotency key answers the same order with its original payment
+   step (a double click places one order). The browser store makes one key per attempt (basket and total) and sends
+   it again when it retries after a failure without an answer (network, 5xx); a refusal or a new total starts a new
+   attempt.
 3. The payment provider confirms server to server (gateway callback or signed webhook); the order becomes paid
    (`post_checkout`), never because the browser says so.
 
@@ -198,9 +214,13 @@ An anonymous buyer reads an order only with its receipt token (`orderByReceipt`)
   The answer says where a price came from (`source`).
 * **Quotes**: a buyer turns a basket into a quote request (`quoteRequest`); the shop answers with offered prices
   (administration, outside this API); `quoteAccept` turns an offered quote into a basket whose prices are fixed until
-  the quote's `validUntil`.
+  the quote's `validUntil`. A quote is accepted once (`quoteAccept` sets it `ACCEPTED`; a second call is
+  `QUOTE_STATUS`); its lines keep the quoted quantities (a change is `QUOTE_LINE`; a line can be removed); and
+  `validUntil` is checked again at checkout (`QUOTE_EXPIRED`), so an offer cannot be held open in a basket.
 * **Approval**: an order above the company's approval limit, placed by a BUYER, becomes `AWAITING_APPROVAL`; an
-  APPROVER or ADMIN of the same company approves or declines it (`orderApprove`).
+  APPROVER or ADMIN of the same company approves or declines it (`orderApprove`). Limits are per currency and the
+  rule **fails closed**: a company that has limits but none in the basket's currency sends every BUYER order in that
+  currency to approval (switching the basket's currency cannot skip it). A company without any limit needs none.
 
 ## 3. Threat model
 
@@ -215,7 +235,10 @@ An anonymous buyer reads an order only with its receipt token (`orderByReceipt`)
 | **PII** | The order's account data (name, e-mail, address) is answered only to the buyer, the buyer's company approvers and administrators, and shop administrators; never in a list of another user, never in a webhook body (webhooks carry ids), never in the BFF's logs. The package never logs request bodies. |
 | **Payment redirects** | The redirect target comes from the server's gateway configuration only; the package checks it is `https:` (or the site's own origin) before sending a browser there, and every return path through the BFF goes through `safeRedirectPath`. |
 | **Payment webhooks** | The provider's signature is checked on the raw body before parsing (HMAC, constant time), with a timestamp tolerance against replay; an order becomes paid only after the server confirms the amount and currency with the provider (as `eZPaymentCallbackChecker::checkAmount()` and `checkCurrency()` do). The webhooks of the site itself are checked with `verifyWebhook` of `@exponentialcms/client`. |
-| **Floods, card testing** | Anonymous shop mutations need rate limits per basket token and per caller address (the BFF passes the visitor address only with a key that has a trusted-proxy scope, like `collect:proxy` of forms); checkout per basket token is limited too. The request shield must let the BFF's address through or the BFF signs its requests. |
+| **Floods, card testing** | Anonymous shop mutations need rate limits per basket token and per caller address (the BFF passes the visitor address only with a key that has the trusted-proxy scope `shop:proxy`, like `collect:proxy` of forms); checkout per basket token is limited too. The BFF limits new baskets and requests per visitor itself, and its token store caps entries per visitor and refuses (503) rather than evicts when full. The request shield must let the BFF's address through or the BFF signs its requests. |
+| **Session fixation** | The BFF never adopts a cookie id it has no basket for, and uses a `__Host-` cookie (no Domain, Secure, Path=/), so a planted or subdomain cookie cannot bind a victim to an attacker's basket; `basketMerge` takes only the basket of this browser's own session. |
+| **Error leaks** | The BFF answers codes only (`invalid_input`, `upstream_error` ...), never an exception's message; the application's `onError` sees the error. |
+| **Payment hosts** | Besides `https:`, the client can be given the gateway hosts allowed for redirects (`paymentHosts`); any other address is blocked. |
 | **Approval bypass** | Approval is decided by the server (role and limit of the company of the order), never by a client flag; a buyer cannot approve their own order. |
 | **Cache leaks** | Basket, order, company and quote answers are private; the BFF answers `private, no-store` and never sends a CDN tag header for them. Prices per user (price lists, discounts) are never in a shared cache. |
 
@@ -418,13 +441,17 @@ Rules of the proposal (the mock of `@exponentialcms/mock` follows them):
 * **Anonymous fields** (`anonymousMutationFields()`): `basketCreate`, `basketAddItem`, `basketUpdateItem`,
   `basketRemoveItem`, `basketSetCountry`, `basketSetCurrency`, `basketSetShipping`, `checkout` (when the shop allows
   orders without an account). An anonymous call without a token, or with an unknown or expired one, answers
-  NOT_FOUND. A signed-in call with a token answers BAD_USER_INPUT (use `basketMerge`).
+  NOT_FOUND with `reason: BASKET_NOT_FOUND`, as does any call on a basket that was checked out or merged; this is
+  the only NOT_FOUND that means "the basket is gone" (a missing item or content is a plain NOT_FOUND). A signed-in
+  call with a token answers BAD_USER_INPUT (`TOKEN_NOT_EXPECTED`; use `basketMerge`).
 * **Policies**: `shop/buy` for every basket field and `checkout`; `shop/myorders` for `myOrders`; `shop/administrate`
   reads every order. Content that cannot be read is NOT_FOUND; content without a price is BAD_USER_INPUT
   (`reason: NOT_A_PRODUCT`).
 * **Errors** (`extensions.reason` beside the code): `PRICE_CHANGED` (checkout, with `extensions.totalGross`),
   `EMPTY_BASKET`, `NOT_A_PRODUCT`, `UNKNOWN_OPTION`, `UNKNOWN_COUNTRY`, `UNKNOWN_CURRENCY`, `UNKNOWN_SHIPPING`,
-  `QUANTITY` (outside 1..MaxQuantity), `QUOTE_EXPIRED`, `NOT_APPROVER`.
+  `QUANTITY` (outside 1..MaxQuantity), `DUPLICATE_OPTION` (an option field chosen twice), `QUOTE_STATUS`,
+  `QUOTE_LINE`, `QUOTE_EXPIRED`, `ORDER_STATUS`, `ACCOUNT` (with `fieldErrors`), `TOKEN_NOT_EXPECTED`, and on
+  NOT_FOUND `BASKET_NOT_FOUND`; on FORBIDDEN `NOT_APPROVER`.
 * **Caching**: every answer that touches a basket, an order, a company, a quote or a `productPrice` of a signed-in
   caller is `private, no-store` and has no purge tags; the response cache never stores it.
 * **Storage**: an anonymous basket is an `ezbasket` row with `session_id = "api:" + sha256(token)` and its own
@@ -432,7 +459,12 @@ Rules of the proposal (the mock of `@exponentialcms/mock` follows them):
   that expiry, since they have no `ezsession` row. A user's basket is keyed by `user:<id>`.
 * **Rounding**: line totals are rounded once, `round(quantity * unit * (100 - discount) / 100, fractionDigits)` with
   `[MathSettings]` (exact decimal arithmetic instead of floats), totals are the sums of the rounded lines, VAT lines
-  are grouped by percent.
+  are grouped by percent. Note: today's `eZOrder` rounds every line to **two** digits (`round(x, 2)`) whatever the
+  currency; the proposal rounds to the currency's digits (0 for JPY, 3 for KWD). For EUR and USD both agree;
+  `lineTotal(..., { kernelOrderRounding: true })` reproduces today's kernel exactly.
+* **kernelRound** follows `eZPHPMath` step by step, including its quirk that `ceil` and `floor` lower the precision
+  to the number of fraction digits the value has (`$fractLen < $precision`), which moves a `RoundingTarget`
+  (`ceil(89.4, 2, target 5)` is 89.5, not 89.45).
 * **Events**: the journal gains `order.placed`, `order.status`, `order.paid` (ids and status only, never personal
   data) for webhooks and subscriptions.
 * **Payment webhooks** stay in the gateway extensions (each checks its provider's signature on the raw body).

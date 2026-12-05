@@ -65,6 +65,10 @@ export interface CommerceClientOptions {
   pieces?: KernelPieces;
   /** The largest quantity of one item accepted before sending (default 999). */
   maxQuantity?: number;
+  /** Hosts a payment redirect may go to (default: any https host). A redirect elsewhere goes to `blockedRedirectUrl`. */
+  paymentHosts?: readonly string[];
+  /** Headers sent with every request of this client (see {@link CommerceClient.withHeaders}). */
+  headers?: Record<string, string>;
 }
 
 /** The basket a call works on: an anonymous basket's token, or none for the signed-in user's basket. */
@@ -75,6 +79,11 @@ export interface BasketRef {
 /** The shop over the proposed API. */
 export interface CommerceClient {
   readonly pieces: KernelPieces | undefined;
+  /**
+   * The same client sending these headers too: a BFF passes the visitor address (`X-Forwarded-For`) with a key that
+   * has the proposed scope `shop:proxy`, so the per-caller limits of the site count visitors, not the BFF.
+   */
+  withHeaders(headers: Record<string, string>): CommerceClient;
   productPrice(contentId: number, options?: { currency?: string; country?: string; quantity?: number; options?: BasketOptionInput[] }): Promise<ProductPrice | null>;
   productPrices(contentIds: readonly number[], options?: { currency?: string; country?: string }): Promise<ProductPrice[]>;
   createBasket(options?: { currency?: string; country?: string }): Promise<{ basket: Basket; token: string | null }>;
@@ -124,17 +133,28 @@ function tokenOf(ref: BasketRef | undefined): string | null {
 
 function optionsOf(options: BasketOptionInput[] | undefined): BasketOptionInput[] | null {
   if (!options) return null;
+  if (new Set(options.map((o) => o.attribute)).size !== options.length) throw new TypeError('an option field can be chosen once');
   return options.map((o) => {
     if (typeof o.attribute !== 'string' || o.attribute === '') throw new TypeError('an option needs its attribute identifier');
     return { attribute: o.attribute, optionId: positiveId(o.optionId, 'optionId') };
   });
 }
 
-/** Whether a payment address may be followed: https only (no credentials in it). */
-export function isSafePaymentUrl(url: string): boolean {
+/**
+ * Whether a payment address may be followed: https only, no credentials in it, and (when `hosts` is given) one of
+ * those hosts.
+ *
+ * @example
+ * ```ts
+ * import { isSafePaymentUrl } from '@exponentialcms/commerce';
+ *
+ * isSafePaymentUrl('https://checkout.stripe.com/c/pay/x', ['checkout.stripe.com']); // true
+ * ```
+ */
+export function isSafePaymentUrl(url: string, hosts?: readonly string[]): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
+    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '' && (hosts === undefined || hosts.includes(parsed.hostname));
   } catch {
     return false;
   }
@@ -174,7 +194,8 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
   const { client, pieces } = options;
   const max = options.maxQuantity ?? MAX_QUANTITY;
   const need = (piece: KernelPieceName | KernelPieceName[], feature: string): void => requireKernelPiece(pieces, piece, feature);
-  const send = <T>(document: string, variables: Record<string, unknown>): Promise<T> => client.request<T>(document, variables);
+  const headers = options.headers;
+  const send = <T>(document: string, variables: Record<string, unknown>): Promise<T> => (headers ? client.request<T>(document, variables, { headers }) : client.request<T>(document, variables));
   const notFoundAsNull = async <T>(run: () => Promise<T>): Promise<T | null> => {
     try {
       return await run();
@@ -191,6 +212,7 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
 
   return {
     pieces,
+    withHeaders: (extra) => createCommerceClient({ ...options, headers: { ...(options.headers ?? {}), ...extra } }),
     async productPrice(contentId, opts = {}) {
       need('prices', 'Reading a product price');
       const data = await send<{ productPrice: ProductPrice | null }>(
@@ -317,7 +339,7 @@ export function createCommerceClient(options: CommerceClientOptions): CommerceCl
         throw error;
       }
       const payment = result.payment;
-      if (payment?.redirectUrl && !isSafePaymentUrl(payment.redirectUrl)) {
+      if (payment?.redirectUrl && !isSafePaymentUrl(payment.redirectUrl, options.paymentHosts)) {
         return { ...result, payment: { ...payment, redirectUrl: null, blockedRedirectUrl: payment.redirectUrl } };
       }
       return result;

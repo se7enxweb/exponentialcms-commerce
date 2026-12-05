@@ -187,3 +187,42 @@ test('price: ezprice, ezmultiprice and options', () => {
   assert.equal(priceWithOptions(base, options, [2]).minor, 1150);
   assert.equal(priceWithOptions(base, options, [3, 9]).minor, 1000);
 });
+
+test('money: kernelRound step by step like eZPHPMath (ceil and floor lower the precision to the fraction digits)', () => {
+  const table: [string | number, 'round' | 'ceil' | 'floor', number, number | false, string][] = [
+    // value, type, precision, target, kernel result
+    ['89.4', 'ceil', 2, 5, '89.5'],
+    ['89.4', 'floor', 2, 5, '89.5'],
+    ['89.4', 'round', 2, 5, '89.45'],
+    ['89', 'ceil', 2, 99, '89.9'],
+    ['89', 'floor', 2, 99, '89.9'],
+    ['89.461', 'ceil', 2, false, '89.47'],
+    ['89.469', 'floor', 2, false, '89.46'],
+    ['89.468543', 'ceil', 2, 5, '89.45'],
+    ['89.468543', 'floor', 2, 99, '89.99'],
+    ['0.999', 'ceil', 2, false, '1'],
+    ['-89.461', 'ceil', 2, false, '-89.46'],
+    ['-89.461', 'floor', 2, false, '-89.47'],
+    ['-89.4', 'ceil', 2, 5, '-89.5'],
+    ['89.40', 'ceil', 2, 5, '89.5'],
+    [89.4, 'ceil', 2, 5, '89.5'],
+    ['1.23456', 'ceil', 3, 5, '1.235'],
+  ];
+  for (const [value, type, precision, target, expected] of table) {
+    assert.equal(kernelRound(value, { type, precision, target }), expected, `${type}(${value}, ${precision}, ${String(target)})`);
+  }
+});
+
+test('vat: kernelOrderRounding rounds order lines to two digits for every currency', () => {
+  const yen = parseMoney('333', 'JPY');
+  const own = lineTotal(yen, 1, { vatPercent: 10, vatIncluded: false });
+  assert.deepEqual([own.gross.minor, own.gross.fractionDigits], [366, 0]);
+  const kernel = lineTotal(yen, 1, { vatPercent: 10, vatIncluded: false, kernelOrderRounding: true });
+  assert.deepEqual([kernel.gross.minor, kernel.gross.fractionDigits, toDecimal(kernel.gross)], [36630, 2, '366.30']);
+  const euro = lineTotal(parseMoney('19.99', 'EUR'), 3, { vatPercent: 19, vatIncluded: true, kernelOrderRounding: true });
+  assert.equal(euro.gross.minor, 5997);
+});
+
+test('money: formatMoney formats the exact decimal, not a float', () => {
+  assert.equal(formatMoney(money(9007199254740991, 'EUR'), 'en-US'), '€90,071,992,547,409.91');
+});

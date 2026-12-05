@@ -30,7 +30,11 @@ export interface BasketStore {
   setCurrency(currency: string): Promise<BasketState>;
   setShipping(methodId: string): Promise<BasketState>;
   shippingMethods(): Promise<ShippingMethod[]>;
-  /** Places the order for the total the customer sees (`basket.totalGross`); a changed total reloads the basket. */
+  /**
+   * Places the order for the total the customer sees (`basket.totalGross`); a changed total reloads the basket. The
+   * store makes one idempotency key per attempt and sends it again when the same attempt is retried after a failure
+   * without an answer (network, 5xx), so a retry never places a second order.
+   */
   checkout(account: CheckoutAccount, idempotencyKey?: string): Promise<CheckoutResult>;
 }
 
@@ -74,6 +78,8 @@ export function createBasketStore(options: BasketStoreOptions = {}): BasketStore
   const listeners = new Set<() => void>();
   let queue: Promise<unknown> = Promise.resolve();
   let running = 0;
+  let pendingCheckout: { attempt: string; key: string } | undefined;
+  const newKey = (): string => globalThis.crypto.randomUUID();
 
   const set = (next: Partial<BasketState>): void => {
     state = { ...state, ...next };
@@ -147,15 +153,25 @@ export function createBasketStore(options: BasketStoreOptions = {}): BasketStore
     },
     async checkout(account, idempotencyKey) {
       await queue;
-      const total = state.basket?.totalGross;
-      if (!total) throw new BasketRequestError(400, 'empty_basket');
+      const basket = state.basket;
+      const total = basket?.totalGross;
+      if (!basket || !total) throw new BasketRequestError(400, 'empty_basket');
+      // one key per checkout attempt: the same basket and total send the same key again on a retry (a timeout, a
+      // network error, a 5xx), so the site places one order; a new total or basket is a new attempt
+      const attempt = `${basket.id}:${toDecimal(total)}:${total.currency}`;
+      if (!pendingCheckout || pendingCheckout.attempt !== attempt) pendingCheckout = { attempt, key: idempotencyKey ?? newKey() };
+      const key = idempotencyKey ?? pendingCheckout.key;
       try {
-        const result = await call<CheckoutResult>('POST', '/checkout', { account, expectedTotal: toDecimal(total), ...(idempotencyKey ? { idempotencyKey } : {}) });
+        const result = await call<CheckoutResult>('POST', '/checkout', { account, expectedTotal: toDecimal(total), idempotencyKey: key });
+        pendingCheckout = undefined;
         set({ basket: null, error: null });
         return result;
       } catch (error) {
-        if (error instanceof BasketRequestError && error.code === 'price_changed') await basketChange('GET', '/basket');
-        set({ error: error instanceof BasketRequestError ? error.code : 'unknown' });
+        const code = error instanceof BasketRequestError ? error.code : 'unknown';
+        // a refusal is final for this attempt; only a failure without an answer keeps the key for the retry
+        if (error instanceof BasketRequestError && error.status > 0 && error.status < 500) pendingCheckout = undefined;
+        if (code === 'price_changed') await basketChange('GET', '/basket');
+        set({ error: code });
         throw error;
       }
     },

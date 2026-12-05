@@ -334,14 +334,19 @@ export function formatMoney(value: Money, locale?: string | string[], options: I
     maximumFractionDigits: value.fractionDigits,
     ...options,
   });
-  return format.format(Number(toDecimal(value)));
+  // the exact decimal string (Intl.NumberFormat v3 formats a string without going through a float)
+  return (format.format as (value: number | bigint | string) => string)(toDecimal(value));
 }
 
 /**
- * Rounds a decimal exactly as the kernel's `eZPHPMath` does for `[MathSettings]` (what `eZCurrencyConverter`
- * applies to automatic prices): round (half away from zero), ceil, floor or none, to `precision` digits, then the
- * `target` digits. Answers a decimal string. Works on the exact value; the kernel works on floats and may differ by
- * one unit on a float that is not exact (1.005).
+ * Rounds a decimal as the kernel's `eZPHPMath` does for `[MathSettings]` (what `eZCurrencyConverter` applies to
+ * automatic prices), step by step: `round` is PHP's round (half away from zero) to `precision` digits; `ceil` and
+ * `floor` work on the digits of the number's text, and when the number has fewer fraction digits than `precision`
+ * they lower the precision to that count (`$fractLen < $precision`), which also changes where a `target` lands; the
+ * ceiling of -x is minus the floor of x. Then `adjustFractPart()` puts the `target` digits last, keeping the integer
+ * part with its sign. Answers a decimal string. The value is read as the kernel would print its float (14
+ * significant digits, no trailing zeros); arithmetic is exact, so a float that is not exact (1.005) may differ by one
+ * unit from the kernel.
  *
  * @example
  * ```ts
@@ -350,41 +355,84 @@ export function formatMoney(value: Money, locale?: string | string[], options: I
  * kernelRound('89.468543', { type: 'round', precision: 2 });              // '89.47'
  * kernelRound('89.468543', { type: 'round', precision: 2, target: 5 });   // '89.45'
  * kernelRound('89.468543', { type: 'floor', precision: 2, target: 99 });  // '89.99'
+ * kernelRound('89.4', { type: 'ceil', precision: 2, target: 5 });         // '89.5' (one fraction digit: precision 1)
  * ```
  */
 export function kernelRound(value: string | number, options: RoundingOptions = {}): string {
   const type = options.type ?? 'round';
-  const ratio = toRatio(value);
-  if (type === 'none') return ratioToDecimal(ratio, 12);
+  const text = phpText(value);
+  if (type === 'none') return text;
   const precision = options.precision ?? 2;
   if (!Number.isInteger(precision) || precision < 0 || precision > 12) throw new RangeError(`precision must be 0 to 12: ${precision}`);
-  const rounded = roundRatio(ratio, precision, type);
-  let text = unitsToDecimal(rounded, precision);
-  const target = options.target;
-  if (target !== undefined && target !== false && /^\d+$/.test(String(target)) && precision > 0) {
-    // eZPHPMath::adjustFractPart(): the integer part (sign kept), the first precision - len(target) fraction
-    // digits, then the target digits
-    const digits = String(target).slice(0, precision);
-    const negative = text.startsWith('-');
-    const [whole = '0', fraction = ''] = text.replace('-', '').split('.');
-    const kept = fraction.slice(0, precision - digits.length).padEnd(precision - digits.length, '0');
-    const fractionRatio = parseDecimal(`0.${kept}${digits}`);
-    const wholeRatio = { n: BigInt(whole) * (negative ? -1n : 1n), d: 1n };
-    text = unitsToDecimal(roundRatio({ n: wholeRatio.n * fractionRatio.d + fractionRatio.n, d: fractionRatio.d }, precision), precision);
-  }
-  return text;
+  const target = options.target === undefined || options.target === false || !/^\d+$/.test(String(options.target)) ? undefined : String(options.target);
+  if (type === 'ceil') return phpCeil(text, precision, target);
+  if (type === 'floor') return phpFloor(text, precision, target);
+  return adjustFractPart(exactText({ n: roundRatio(parseDecimal(text), precision, 'round'), d: 10n ** BigInt(precision) }), precision, target);
 }
 
+/** The text of a value as PHP prints the kernel's float: 14 significant digits, no exponent, no trailing zeros. */
+function phpText(value: string | number): string {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new RangeError(`not a finite number: ${value}`);
+    return exactText(parseDecimal(cleanFloat(Number(value.toPrecision(14)))));
+  }
+  return exactText(parseDecimal(value));
+}
+
+/** The exact, shortest decimal text of a ratio whose denominator is a power of ten (or that ends within 24 digits). */
+function exactText(value: Ratio): string {
+  const text = unitsToDecimal(roundRatio(value, 24), 24);
+  const trimmed = text.replace(/0+$/, '').replace(/\.$/, '');
+  return trimmed === '-0' ? '0' : trimmed;
+}
+
+const intPart = (text: string): bigint => BigInt(text.split('.')[0] ?? '0');
+/** eZPHPMath::fractval(): the fraction digits (up to `length`), or '0' for a number without a point (PHP's int 0). */
+const fractval = (text: string, length?: number): string => {
+  const dot = text.indexOf('.');
+  if (dot < 0) return '0';
+  const digits = text.slice(dot + 1);
+  return length === undefined ? digits : digits.slice(0, length);
+};
+const negate = (text: string): string => (text.startsWith('-') ? text.slice(1) : text === '0' ? '0' : `-${text}`);
+const plusFraction = (whole: bigint, digits: string, precision: number): Ratio => {
+  const d = 10n ** BigInt(precision);
+  return { n: whole * d + (digits === '' ? 0n : BigInt(digits)), d };
+};
+
+function phpCeil(text: string, precision: number, target: string | undefined): string {
+  if (text.startsWith('-')) return negate(phpFloor(text.slice(1), precision, target));
+  const fractStr = fractval(text);
+  let fractPart = BigInt(fractStr.slice(0, precision) || '0');
+  if (fractStr.length > precision && /[1-9]/.test(fractStr.slice(precision))) fractPart += 1n;
+  const p = fractStr.length < precision ? fractStr.length : precision;
+  const d = 10n ** BigInt(p);
+  return adjustFractPart(exactText({ n: intPart(text) * d + fractPart, d }), p, target);
+}
+
+function phpFloor(text: string, precision: number, target: string | undefined): string {
+  if (text.startsWith('-')) return negate(phpCeil(text.slice(1), precision, target));
+  const fractPart = fractval(text, precision);
+  const p = fractPart.length < precision ? fractPart.length : precision;
+  return adjustFractPart(exactText(plusFraction(intPart(text), fractPart, p)), p, target);
+}
+
+/** eZPHPMath::adjustFractPart(): the integer part (sign kept) + the first precision - len(target) digits + target. */
+function adjustFractPart(text: string, precision: number, target: string | undefined): string {
+  if (target === undefined) return text;
+  const t = target.slice(0, precision);
+  const kept = fractval(text, precision - t.length);
+  const keptDigits = kept === '0' && !text.includes('.') ? '' : kept;
+  const fraction = plusFraction(0n, keptDigits, precision - t.length);
+  const targetRatio = { n: t === '' ? 0n : BigInt(t), d: 10n ** BigInt(precision) };
+  const sum: Ratio = { n: intPart(text) * fraction.d * targetRatio.d + fraction.n * targetRatio.d + targetRatio.n * fraction.d, d: fraction.d * targetRatio.d };
+  return exactText(sum);
+}
 function unitsToDecimal(units: bigint, digits: number): string {
   const negative = units < 0n;
   const text = (negative ? -units : units).toString().padStart(digits + 1, '0');
   const out = digits === 0 ? text : `${text.slice(0, -digits)}.${text.slice(-digits)}`;
   return negative ? `-${out}` : out;
-}
-
-function ratioToDecimal(value: Ratio, maxDigits: number): string {
-  const text = unitsToDecimal(roundRatio(value, maxDigits), maxDigits);
-  return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
 }
 
 /**

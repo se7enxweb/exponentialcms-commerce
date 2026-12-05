@@ -19,3 +19,18 @@
 - Added: `createBasketStore` for the browser, `useBasket` for React (`/react`) and Vue (`/vue`).
 - Added: `docs/design.md` (what the kernel offers, flows, threat model, the missing kernel pieces with their proposed
   GraphQL signatures) and `docs/guide.md`.
+- Updated: the BFF replaces a basket token only when the site says the basket is gone (`reason: BASKET_NOT_FOUND`, or
+  a null basket); a missing item or content never wipes the basket. It never adopts a cookie id it did not issue,
+  uses a `__Host-exp_basket` cookie, merges only this browser's own basket, counts the body limit on the stream,
+  limits new baskets and requests per visitor (`clientAddress`, `rateLimits`), can pass the visitor address with a
+  `shop:proxy` key (`forwardClientAddress`, `CommerceClient.withHeaders`), refuses duplicate option fields, and
+  answers codes only, never an exception's message.
+- Updated: `memoryBasketStore` caps entries per visitor and refuses new entries when full (`BasketStoreFullError`, 503)
+  instead of pushing out other visitors' baskets.
+- Updated: the browser store makes one idempotency key per checkout attempt and sends it again on a retry.
+- Updated: `kernelRound` follows `eZPHPMath` step by step (ceil and floor lower the precision to the value's fraction
+  digits, which moves a target); `lineTotal` takes `kernelOrderRounding` (two digits for every currency, as eZOrder);
+  `formatMoney` formats the exact decimal string; `paymentHosts` limits payment redirects to known gateway hosts.
+- Updated: docs/design.md: `BASKET_NOT_FOUND`, approval that fails closed in a currency without a limit, quotes that
+  are accepted once, keep their quantities and expire until checkout, the BFF's session, limit and concurrency rules,
+  and today's two-digit order-line rounding.

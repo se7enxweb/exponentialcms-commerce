@@ -55,14 +55,17 @@ The kernel's `[MathSettings]` rounding (used for automatic currency prices) is `
 kernelRound('89.468543', { type: 'round', precision: 2, target: 99 }); // '89.99'
 ```
 
-It works on exact decimals; the kernel works on floats, which can differ by one unit for a value that is not exact
-as a float (1.005).
+It follows `eZPHPMath` step by step, including the way `ceil` and `floor` lower the precision to the fraction digits a
+value has (`ceil(89.4, 2, target 5)` is 89.5). It works on exact decimals; the kernel works on floats, which can differ
+by one unit for a value that is not exact as a float (1.005).
 
 ## VAT and discounts
 
 `priceWithVat` and `lineTotal` compute what `eZSimplePrice` and `eZOrder` compute: gross from net (or net from gross
 when the stored price includes VAT), the discount percent, and a line total rounded once. An unknown VAT (`-1`, a
-dynamic VAT type without a matching rule) counts as 0, as in the kernel.
+dynamic VAT type without a matching rule) counts as 0, as in the kernel. A line total is rounded to the currency's
+digits; today's `eZOrder` rounds every line to two digits whatever the currency, which `kernelOrderRounding: true`
+reproduces (EUR and USD agree either way).
 
 VAT rules are not in the API. For a price shown before the basket knows the country, give your rules (the same as in
 Setup > Shop > VAT rules) to `vatForCountry` or `priceForCountry`; the choice follows `eZDefaultVATHandler` (exact
@@ -118,13 +121,24 @@ Routes under `basePath` (default `/api/shop`):
 | `GET /orders?limit&offset`, `GET /orders/:id` | | the signed-in user's orders |
 
 Errors are JSON `{ error }`: `origin_refused` (403), `json_required` (415), `body_too_large` (413),
-`price_fields_refused` and `unknown_field` (400, with `field`), `invalid_input` (400, with the server's `reason`),
-`not_found` (404), `sign_in_required` (401), `price_changed` (409, with `totalGross`), `rate_limited` (429),
-`kernel_piece_missing` (501, with `piece`), `upstream_error` (502).
+`price_fields_refused`, `unknown_field` and `duplicate_option` (400, with `field`), `invalid_input` (400, with the
+server's `reason` when it gave one; never a message), `not_found` (404: an item or content), `basket_gone` (404: the
+basket itself), `sign_in_required` (401), `price_changed` (409, with `totalGross`), `rate_limited` (429), `busy` (503:
+the token store is full), `kernel_piece_missing` (501, with `piece`), `upstream_error` (502).
 
-`memoryBasketStore()` keeps tokens in one process. With several instances, implement `BasketTokenStore` (`get`, `set`
-with a TTL, `delete`) over Redis or your database. Two first changes of one browser at once share one basket within an
-instance; a token the site no longer knows (expired) is replaced on the next change.
+`memoryBasketStore({ maxEntries, maxPerOwner })` keeps tokens in one process. With several instances, implement
+`BasketTokenStore` (`get`, `set` with a TTL and the owner, `delete`) over Redis or your database; keep the rule that
+one owner's entries never push out another's. Give the handler `clientAddress(request)` (your server's view of the
+visitor's address) so limits (`rateLimits: { basketsPerMinute, requestsPerMinute }`) and the store's cap count
+visitors; with `forwardClientAddress: true` and a key that has the proposed scope `shop:proxy`, the site counts them
+too.
+
+The token is replaced only when the site says the basket itself is gone (`NOT_FOUND` with `reason:
+BASKET_NOT_FOUND`, or a null basket): an add or a country change then goes to a new basket; an item change answers
+`basket_gone`. A `NOT_FOUND` for an item (another tab removed it) or content never touches the basket. A cookie id the
+handler has no basket for is never adopted: a new basket always gets a new id. The browser store sends one change at a
+time, so a page creates one basket; two tabs whose very first changes cross can create two (the cookie set last wins,
+the other basket expires unused).
 
 Call `POST /basket/merge` right after a sign-in: the anonymous basket's items move into the user's basket and the
 token is forgotten.
@@ -152,11 +166,13 @@ shallow ref) and stops listening with the component's scope.
 
 `checkout` needs the account data (name, e-mail, address, country) and the total the customer saw. The server
 re-prices the basket for the delivery country; when the total differs it refuses with `PriceChangedError`. Each
-checkout carries an idempotency key (generated when you give none); send the same key again after a timeout and the
-same order comes back instead of a second one.
+checkout carries an idempotency key (generated when you give none; the browser store makes one per attempt and sends
+it again when it retries after a network error or a 5xx); send the same key again after a timeout and the
+same order comes back, with its original payment step, instead of a second one.
 
 The answer's `payment` is the step the site's gateway asks for: a `redirectUrl` (only `https:`; anything else is moved
-to `blockedRedirectUrl` and must not be followed) or a `clientSecret` for an embedded form. The order becomes paid when
+to `blockedRedirectUrl` and must not be followed; with `paymentHosts` only those hosts pass) or a `clientSecret` for an
+embedded form. The order becomes paid when
 the provider confirms it to the site, server to server (a gateway callback or a signed webhook); a return to your
 front end only shows the receipt. Use `safeRedirectPath` of `@exponentialcms/client` for any return path you accept.
 
