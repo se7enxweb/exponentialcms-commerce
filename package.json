@@ -118,7 +118,7 @@
     "@eslint/js": "10.0.1",
     "@exponentialcms/api": "github:se7enxweb/exponentialcms-api#3febb35b4f37f26fa91d1563c67b44b3ff6490bc",
     "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#4e4501f26194c7c532eab38eff6f9b0143deeaa6",
-    "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#81e63d194d29291ef1538399d98fb5f33c0e6a79",
+    "@exponentialcms/mock": "github:se7enxweb/exponentialcms-mock#b2669f589f560380ca9d157d375551df61121177",
     "@types/node": "20.19.43",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
