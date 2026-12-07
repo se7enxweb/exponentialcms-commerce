@@ -2,7 +2,7 @@
  * @exponentialcms/commerce: the shop of an Exponential site for any front end. Exact money with the kernel's
  * rounding, VAT per country, prices of `ezprice` and `ezmultiprice` fields, and a client for products, the basket,
  * checkout and orders over the kernel's API contract (feature set `commerce`, @exponentialcms/api). Business customers
- * (companies, price lists, quotes, approval) have no kernel PR: their client speaks the GraphQL proposal
+ * (companies, price lists, quotes, approval) are not in the kernel: their client speaks the GraphQL proposal
  * (createGraphQLCommerceClient), guarded by KernelPieceMissingError. The BFF is in `@exponentialcms/commerce/server`,
  * framework hooks in `./react` and `./vue`.
  */

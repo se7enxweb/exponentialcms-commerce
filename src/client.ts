@@ -2,7 +2,7 @@
  * The shop client interface, and its implementation over the GraphQL proposal (docs/design.md, section 4): prices,
  * the basket, checkout, orders and business customers. The default client speaks the kernel's API contract instead
  * (src/contract.ts, {@link createCommerceClient}); this one stays for what only the proposal has, B2B (companies,
- * price lists, quotes, approval), which has no kernel PR. Every call checks the pieces the site offers first and
+ * price lists, quotes, approval), which the kernel does not have. Every call checks the pieces the site offers first and
  * throws {@link KernelPieceMissingError} when one is missing. No call takes a price: items are added by content (or
  * node) id, quantity and option ids, and every amount comes from the server.
  */

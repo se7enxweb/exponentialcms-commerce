@@ -9,7 +9,7 @@ import { createCommerceHandler, memoryBasketStore } from '../src/server.js';
 import { ACCOUNT, BASE } from './helpers.js';
 
 /**
- * The shop client over the API contract (feature set commerce, kernel PRs #420 and #422) against the mock's option
+ * The shop client over the API contract (feature set commerce of Exponential 6.0.15 or later) against the mock's option
  * `commerce`: Shirt (object 100: 100.00 net + 19 %, option size), Book (101: 19.99 incl. VAT), Pen (102: 5.00, 7 %),
  * Not for sale (103). Bob (user 21) has 10 % discount; the payment gateway has a hosted https page.
  */

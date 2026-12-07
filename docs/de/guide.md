@@ -13,8 +13,8 @@ npm install @exponentialcms/commerce @exponentialcms/api @exponentialcms/client
 
 React und Vue sind optionale Peers, nur für `@exponentialcms/commerce/react` und `/vue`.
 
-Der Standard-Client spricht den API-Vertrag des Kernels, das Feature-Set `commerce` (Kernel-PRs #420 und #422; eine
-Site schaltet es mit `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce` ein):
+Der Standard-Client spricht den API-Vertrag des Kernels, das Feature-Set `commerce` von Exponential 6.0.15 oder neuer
+(eine Site schaltet es mit `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce` ein):
 
 ```ts
 import { createCommerceClient } from '@exponentialcms/commerce';
@@ -22,7 +22,7 @@ import { createCommerceClient } from '@exponentialcms/commerce';
 // der eigene Client des BFF: anonyme Warenkörbe über ihr Token
 const shop = createCommerceClient({ baseUrl: 'https://www.example.com', paymentHosts: ['checkout.stripe.com'] });
 // der Client eines angemeldeten Benutzers: sein eigener Warenkorb, seine Bestellungen
-const mine = createCommerceClient({ baseUrl: 'https://www.example.com', auth: session.auth });
+const mine = createCommerceClient({ baseUrl: 'https://www.example.com', auth: userAuth });
 ```
 
 Als wer der Client angemeldet ist, entscheidet, mit welchem Warenkorb er arbeitet: ohne Anmeldung (oder mit einem
@@ -45,7 +45,7 @@ Alles andere wirft `KernelPieceMissingError` (mit `piece` und der `signature` de
 | `basketTerms` | Land und Währung eines Warenkorbs, ein Preis für ein anderes Land | GraphQL-Vorschlag |
 | `shipping` | eine Auswahl von Versandarten (der Vertrag rechnet die Versandkosten des Shops in die Summen ein) | GraphQL-Vorschlag |
 | `receipts` | `orderByReceipt`, ein Beleg-Token | GraphQL-Vorschlag |
-| `companies`, `quotes` | B2B: Firmenkonten, Preislisten, Freigabe, Angebote | GraphQL-Vorschlag; **kein Kernel-PR** |
+| `companies`, `quotes` | B2B: Firmenkonten, Preislisten, Freigabe, Angebote | GraphQL-Vorschlag; **nicht im Kernel** |
 
 Für B2B gibt es `createGraphQLCommerceClient({ client, pieces })` über einen `ExponentialClient`, gegen eine Site (oder
 die Option `shop` des Mocks) mit dem Vorschlag; `detectKernelPieces(client)` liest ihr Schema.
@@ -87,7 +87,7 @@ const handler = createCommerceHandler({
   commerce: createCommerceClient({ baseUrl }),
   store: memoryBasketStore(),
   userCommerce: async (request) => {
-    const session = await auth.clientAuth(request); // z. B. @exponentialcms/auth/server
+    const session = await bffAuth.clientAuth(request); // z. B. @exponentialcms/auth/server
     return session.authenticated ? createCommerceClient({ baseUrl, auth: session.auth }) : undefined;
   },
 });
@@ -124,7 +124,7 @@ Benutzers oder eine vorläufige). Der Vertrag liefert eine Bestellung ohne Konto
 
 ## Geschäftskunden (B2B)
 
-B2B hat **keinen Kernel-PR**: weder der API-Vertrag noch der Kernel kennen Firmenkonten, Preislisten, Freigaben oder
+B2B ist **nicht im Kernel**: weder der API-Vertrag noch der Kernel kennen Firmenkonten, Preislisten, Freigaben oder
 Angebote. Der Vertrags-Client wirft `KernelPieceMissingError` (`companies`, `quotes`); die einzige kundenbezogene
 Preisbildung des Kernels im Vertrag ist der Rabattprozentsatz der Rabattregeln (`discountPercent`,
 `unitGrossDiscounted`). Der GraphQL-Client (`createGraphQLCommerceClient`) spricht den Vorschlag: `company()`,
@@ -133,23 +133,24 @@ Preisbildung des Kernels im Vertrag ist der Rabattprozentsatz der Rabattregeln (
 ## Testen mit dem Mock
 
 ```ts
+import { createCommerceClient } from '@exponentialcms/commerce';
 import { createMockServer, mockSite } from '@exponentialcms/mock';
 
 const mock = createMockServer({
   site: mockSite().article({ id: 100, title: 'Shirt' }),
   commerce: { products: { 100: { price: '100.00' } }, payment: { redirectUrl: 'https://pay.example.test/session' } },
 });
-const shop = createCommerceClient({ baseUrl: 'https://www.example.com', fetch: mock.fetch, nodeIdOf: (id) => mock.store.mainNode(id)?.id ?? null });
+const testShop = createCommerceClient({ baseUrl: 'https://www.example.com', fetch: mock.fetch, nodeIdOf: (id: number) => mock.store.mainNode(id)?.id ?? null });
 ```
 
-Die Option `commerce` beantwortet das Feature-Set des Vertrags genau wie die Kernel-PRs #420 und #422, mit ihren
+Die Option `commerce` beantwortet das Feature-Set des Vertrags genau wie Exponential 6.0.15, mit seinen
 Problemen; `mock.commerceOrders()` und `mock.completeCommercePayment(orderId)` (der Rückruf des Gateways) helfen bei
 Prüfungen. Die Option `shop` beantwortet den GraphQL-Vorschlag mit B2B.
 
 ## Fehlersuche
 
-- **404 für jede `commerce`-Operation**: die Site hat die Kernel-PRs #420 und #422 noch nicht, oder das Set ist nicht
-  eingeschaltet (`EnabledSetList[]=commerce`). Bis dahin auf den klassischen Shop (`/shop/basket`) verlinken.
+- **404 für jede `commerce`-Operation**: die Site läuft mit einer Version vor Exponential 6.0.15, oder das Set ist
+  nicht eingeschaltet (`rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`). Bis dahin auf den klassischen Shop (`/shop/basket`) verlinken.
 - **401 `sign_in_required` beim Checkout**: anonyme Käufer brauchen `shop.ini [ShopSettings] AllowGuestCheckout=true`.
 - **403 `insufficient_scope`**: der API-Schlüssel des BFF braucht die Scopes `read` und `edit`; oder keinen Schlüssel
   senden (anonym).

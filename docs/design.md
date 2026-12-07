@@ -5,12 +5,12 @@ history, shipping, and business customers (company accounts, customer price list
 
 This document has six parts: what the kernel offers (Exponential 6.0.15), the flows a front end needs, the threat
 model, the GraphQL API first proposed for the missing pieces, what the package does, and the kernel's API contract
-that now has the shop (section 6). The kernel PRs se7enxweb/exponential#420 (products, prices, the customer's orders)
-and #422 (the basket with signed tokens, checkout through the shop's operations to the gateway's page, the wish list)
-put the shop on the REST/OpenAPI contract as the feature set `commerce`. The default client of the package,
+that now has the shop (section 6). Exponential 6.0.15 or later puts the shop on the REST/OpenAPI contract as the
+feature set `commerce` (products, prices, the customer's orders, the basket with signed tokens, checkout through the
+shop's operations to the gateway's page, the wish list). The default client of the package,
 `createCommerceClient`, speaks that contract through `@exponentialcms/api`; the GraphQL proposal of section 4 stays
-for what the contract does not have, above all B2B (companies, price lists, quotes, approval), which has **no kernel
-PR**. Every such feature is guarded by `KernelPieceMissingError`, like `@exponentialcms/forms`,
+for what the contract does not have, above all B2B (companies, price lists, quotes, approval), which the **kernel does
+not have**. Every such feature is guarded by `KernelPieceMissingError`, like `@exponentialcms/forms`,
 `@exponentialcms/layouts` and `@exponentialcms/auth`. The package changes no kernel code.
 
 ## 1. What the kernel offers today
@@ -130,8 +130,8 @@ No company accounts, customer price lists, tiered prices, quotes or order approv
 * `ezproductcategory` is a `String`, `ezcountry` is `[Country]`.
 * There is **no basket, order, checkout, shipping, VAT rule, discount, currency or wish list field and no shop
   mutation** in the schema or in any schema extension (grep of `kernel/classes/graphql` and every extension). On
-  6.0.15 the REST layer has none either; the API contract's feature set `commerce` (kernel PRs #420 and #422, section
-  6) adds them as operations, each also a GraphQL field (`commerceBasketAdd` ...).
+  6.0.15 the REST layer has none either; the API contract's feature set `commerce` (Exponential 6.0.15 or later,
+  section 6) adds them as operations, each also a GraphQL field (`commerceBasketAdd` ...).
 
 ### Sessions, CSRF and the request shield
 
@@ -496,11 +496,11 @@ by introspection.
   default client `createCommerceClient`.
 * Shipping methods, a basket's country and currency, receipts and B2B through the GraphQL proposal
   (`createGraphQLCommerceClient`): each call checks the pieces the site offers and throws `KernelPieceMissingError`
-  naming the piece and its signature when one is missing. B2B has no kernel PR.
+  naming the piece and its signature when one is missing. B2B is not in the kernel.
 
 ## 6. The kernel's API contract: the feature set `commerce`
 
-Kernel PRs #420 and #422 (open, stacked on the headless feature-set series; a site switches the set on with
+Exponential 6.0.15 or later (off by default; a site switches the set on per siteaccess with
 `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`). The operations, below `/api/content/v1/commerce`, and
 what the contract client makes of each:
 
@@ -565,6 +565,8 @@ itself is gone; `isBasketGone(error)` answers the same for the GraphQL proposal'
 | 403 `insufficient_scope` | an API key without `read` (reads) or `edit` (changes) | 502 `upstream_error` (`onError`: a configuration fault) |
 | 422 `invalid` | the input schema (`errors[]`: `/quantity: less than 1`, `/price: not allowed here`), an option that does not exist | 400 `invalid_input` |
 | 429 `rate_limited` | the site's limits | 429 `rate_limited` |
+| 500 `internal` | the shop's add-to-basket or checkout operation did not run | 502 `upstream_error` (`onError`) |
+| 503 `unavailable` | the site has no secret store for basket tokens | 502 `upstream_error` (`onError`) |
 
 The reference document of `@exponentialcms/api` (from 96dacee; pinned at 28ab35b) names these problems: each commerce operation lists
 the statuses it answers (401, 404, 409, 422, 500, 503 as they apply) with the codes of each status, and
@@ -574,6 +576,6 @@ mock answers is one the operation lists, and every problem's code is one the ope
 **What the contract does not have.** `basketTerms` (a basket's country and currency: VAT is the rule of `*` or a
 fixed VAT type, the currency the shop's), `shipping` (a choice of methods: the shop's shipping handler adds its cost
 to `totals`), `receipts` (`orderByReceipt`), and B2B: `companies` (company accounts, price lists, approval) and
-`quotes`. B2B has no kernel PR; its API is the proposal of section 4, served by `createGraphQLCommerceClient` and the
+`quotes`. B2B is not in the kernel; its API is the proposal of section 4, served by `createGraphQLCommerceClient` and the
 mock's option `shop`. The contract's prices carry the kernel's only customer-specific pricing: the discount percent of
 the discount rules of the user and their groups.

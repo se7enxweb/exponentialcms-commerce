@@ -1,7 +1,7 @@
 /**
- * The shop client over the kernel's API contract: the feature set `commerce` (se7enxweb/exponential#420: products and
- * prices, the customer's orders; #422: the basket with signed tokens, checkout through the shop's operations to the
- * payment gateway's page), with the typed operations of @exponentialcms/api. It implements {@link CommerceClient}, so a
+ * The shop client over the kernel's API contract: the feature set `commerce` of Exponential 6.0.15 or later (products
+ * and prices, the customer's orders, the basket with signed tokens, checkout through the shop's operations to the
+ * payment gateway's page; a site switches it on with `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`), with the typed operations of @exponentialcms/api. It implements {@link CommerceClient}, so a
  * back end for front end, the basket store and the hooks work on it unchanged.
  *
  * What the contract has, and what it does not (each missing piece throws {@link KernelPieceMissingError}):
@@ -13,7 +13,7 @@
  *   and no choice of a shipping method (`shipping`: the shop's shipping handler adds its cost to the totals);
  * - checkout in two steps: the temporary order with the account (start), compared with the total the customer saw,
  *   then the shop's checkout (confirm): placed, or the payment gateway's https page; no receipt token (`receipts`);
- * - the signed-in customer's own orders; B2B (`companies`, `quotes`) has no kernel PR.
+ * - the signed-in customer's own orders; B2B (`companies`, `quotes`) is not in the kernel.
  */
 
 import { createContentApi, type CommerceBasket, type CommerceCheckout, type CommerceLine, type CommerceOrderDetail, type CommerceOrderItem, type CommercePrice, type CommerceProduct } from '@exponentialcms/api';
@@ -23,7 +23,7 @@ import { KernelPieceMissingError, requireKernelPiece, type KernelPieceName, type
 import { cleanFloat, equalsMoney, multiplyMoney, parseDecimal, parseMoney, subtractMoney, sumMoney, toDecimal, type Money } from './money.js';
 import type { Basket, BasketItem, BasketOptionInput, CheckoutResult, Order, OrderItem, OrderList, OrderStatus, OrderSummary, ProductPrice, ShippingMethod, VatLineValue } from './types.js';
 
-/** The pieces the contract offers (#420 and #422). */
+/** The pieces the contract's feature set `commerce` offers. */
 export const CONTRACT_PIECES: KernelPieces = new Set<KernelPieceName>(['prices', 'catalogue', 'basket', 'basketMerge', 'checkout', 'orders']);
 
 /** The request header of a basket token (expApiBasket::HEADER). */
@@ -121,7 +121,8 @@ function optionsOf(options: readonly BasketOptionInput[] | undefined): Record<st
 }
 
 /**
- * The shop client over the API contract (feature set `commerce`, kernel PRs #420 and #422).
+ * The shop client over the API contract: the feature set `commerce` of Exponential 6.0.15 or later, switched on with
+ * `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`.
  *
  * @example
  * ```ts

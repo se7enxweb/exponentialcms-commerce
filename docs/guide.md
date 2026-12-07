@@ -13,8 +13,8 @@ npm install @exponentialcms/commerce @exponentialcms/api @exponentialcms/client
 
 React and Vue are optional peers, needed only for `@exponentialcms/commerce/react` and `/vue`.
 
-The default client speaks the kernel's API contract, the feature set `commerce` (kernel PRs #420 and #422; the site
-switches it on with `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`):
+The default client speaks the kernel's API contract, the feature set `commerce` of Exponential 6.0.15 or later (the
+site switches it on with `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`):
 
 ```ts
 import { createCommerceClient } from '@exponentialcms/commerce';
@@ -22,7 +22,7 @@ import { createCommerceClient } from '@exponentialcms/commerce';
 // the BFF's own client: anonymous baskets by their token
 const shop = createCommerceClient({ baseUrl: 'https://www.example.com', paymentHosts: ['checkout.stripe.com'] });
 // a signed-in user's client: their own basket and orders (auth: an AuthStrategy, e.g. of @exponentialcms/auth)
-const mine = createCommerceClient({ baseUrl: 'https://www.example.com', auth: session.auth });
+const mine = createCommerceClient({ baseUrl: 'https://www.example.com', auth: userAuth });
 ```
 
 Who the client signs in as decides whose basket it works on: without credentials (or with a server key that has the
@@ -45,11 +45,12 @@ Everything else throws `KernelPieceMissingError` (with `piece` and the `signatur
 | `basketTerms` | a basket's country and currency, a price for another country | GraphQL proposal |
 | `shipping` | a choice of shipping methods (the contract adds the shop's shipping cost to the totals) | GraphQL proposal |
 | `receipts` | `orderByReceipt`, a receipt token | GraphQL proposal |
-| `companies`, `quotes` | B2B: company accounts, price lists, approval, quotes | GraphQL proposal; **no kernel PR** |
+| `companies`, `quotes` | B2B: company accounts, price lists, approval, quotes | GraphQL proposal; **not in the kernel** |
 
 ```ts
-import { KernelPieceMissingError } from '@exponentialcms/commerce';
+import { KernelPieceMissingError, type Company } from '@exponentialcms/commerce';
 
+const view: { company: Company | null } = { company: null };
 try {
   view.company = await shop.company();
 } catch (error) {
@@ -70,6 +71,8 @@ GraphQL proposal's `BASKET_NOT_FOUND`, and `commerceErrorOf(error)` turns either
 ```ts
 import { commerceErrorOf, isBasketGone } from '@exponentialcms/commerce';
 
+let token: string | undefined = 'basket-token-from-your-store';
+declare function showCheckout(): void;
 try {
   await shop.addItem({ token, nodeId: 61 });
 } catch (error) {
@@ -100,6 +103,8 @@ formatMoney(three, 'de-DE');                       // '59,97 €'
 The kernel's `[MathSettings]` rounding (used for automatic currency prices) is `kernelRound`:
 
 ```ts
+import { kernelRound } from '@exponentialcms/commerce';
+
 kernelRound('89.468543', { type: 'round', precision: 2, target: 99 }); // '89.99'
 ```
 
@@ -126,7 +131,11 @@ has no country, so it is the rule of `*` (or -1). Recompute it for the visitor's
 ## Prices of content
 
 ```ts
-import { readMultiPrice, readPrice, priceWithOptions } from '@exponentialcms/commerce';
+import { parseMoney, readMultiPrice, readPrice, priceWithOptions, type CurrencyPriceValue, type OptionValue } from '@exponentialcms/commerce';
+
+declare const fieldValue: CurrencyPriceValue[]; // an ezmultiprice field
+declare const optionList: OptionValue[];       // an ezoption field
+const base = parseMoney('10', 'EUR');
 
 readPrice({ price: 119, incVat: 119, exVat: 100, vatPercent: 19 }, 'EUR'); // stored, net, gross, vatIncluded
 readMultiPrice(fieldValue, 'USD');          // a custom price is preferred over an automatic one
@@ -141,6 +150,7 @@ Run the basket through your server. The browser never holds the basket token: sc
 steal the basket, and the server is the only party that can change it.
 
 ```ts
+import { createCommerceClient } from '@exponentialcms/commerce';
 import { createCommerceHandler, memoryBasketStore } from '@exponentialcms/commerce/server';
 
 const baseUrl = 'https://www.example.com';
@@ -148,7 +158,7 @@ const handler = createCommerceHandler({
   commerce: createCommerceClient({ baseUrl }),
   store: memoryBasketStore(),
   userCommerce: async (request) => {
-    const session = await auth.clientAuth(request);           // e.g. @exponentialcms/auth/server
+    const session = await bffAuth.clientAuth(request);           // e.g. @exponentialcms/auth/server
     return session.authenticated ? createCommerceClient({ baseUrl, auth: session.auth }) : undefined;
   },
   allowedOrigins: ['https://shop.example.com'],
@@ -197,8 +207,10 @@ token is forgotten (the contract: a signed-in request that sends the token; the 
 ## The basket in the browser
 
 ```ts
-import { createBasketStore } from '@exponentialcms/commerce';
+import { createBasketStore, type CheckoutAccount } from '@exponentialcms/commerce';
 
+declare function render(): void;
+declare const account: CheckoutAccount;
 const basket = createBasketStore({ endpoint: '/api/shop' });
 basket.subscribe(render);
 await basket.load();
@@ -240,7 +252,7 @@ a receipt token.
 
 ## Business customers
 
-B2B has **no kernel PR**: neither the API contract nor the kernel has company accounts, price lists, approval or
+B2B is **not in the kernel**: neither the API contract nor the kernel has company accounts, price lists, approval or
 quotes. The contract client throws `KernelPieceMissingError` (`companies`, `quotes`); the kernel's only
 customer-specific pricing on the contract is the discount percent of the discount rules (`discountPercent`,
 `unitGrossDiscounted`). The GraphQL client (`createGraphQLCommerceClient`) speaks the proposal:
@@ -256,16 +268,17 @@ customer-specific pricing on the contract is the discount percent of the discoun
 ## Testing with the mock
 
 ```ts
+import { createCommerceClient } from '@exponentialcms/commerce';
 import { createMockServer, mockSite } from '@exponentialcms/mock';
 
 const mock = createMockServer({
   site: mockSite().article({ id: 100, title: 'Shirt' }),
   commerce: { products: { 100: { price: '100.00' } }, payment: { redirectUrl: 'https://pay.example.test/session' } },
 });
-const shop = createCommerceClient({ baseUrl: 'https://www.example.com', fetch: mock.fetch, nodeIdOf: (id) => mock.store.mainNode(id)?.id ?? null });
+const testShop = createCommerceClient({ baseUrl: 'https://www.example.com', fetch: mock.fetch, nodeIdOf: (id: number) => mock.store.mainNode(id)?.id ?? null });
 ```
 
-The option `commerce` answers the API contract's feature set exactly as kernel PRs #420 and #422 do, with their
+The option `commerce` answers the API contract's feature set exactly as Exponential 6.0.15 answers it, with its
 problems; `mock.commerceOrders()` and `mock.completeCommercePayment(orderId)` (the gateway's callback) help assertions.
 The option `shop` answers the GraphQL proposal (prices, tokens, checkout, orders, companies, quotes);
 `mock.shopOrders()` and `mock.offerQuote()` help there. Without `commerce` products, VAT, discounts and payment fall
@@ -279,8 +292,8 @@ the product is published. Prices computed per visitor belong in the browser or t
 
 ## Troubleshooting
 
-- **404 for every `commerce` operation**: the site does not have kernel PRs #420 and #422 yet, or has not switched the
-  set on (`EnabledSetList[]=commerce`). Link to the classic shop (`/shop/basket`) until then.
+- **404 for every `commerce` operation**: the site runs a release before Exponential 6.0.15, or has not switched the
+  set on (`rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`). Link to the classic shop (`/shop/basket`) until then.
 - **401 `sign_in_required` at checkout**: anonymous buyers need `shop.ini [ShopSettings] AllowGuestCheckout=true`.
 - **403 `insufficient_scope`**: the BFF's API key needs the scopes `read` and `edit`; or send no key (anonymous).
 - **`KernelPieceMissingError`**: the contract does not have that piece (`basketTerms`, `shipping`, `receipts`, B2B).

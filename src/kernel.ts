@@ -1,9 +1,9 @@
 /**
  * The kernel API pieces of the shop (docs/design.md). The kernel's API contract has the feature set `commerce`
- * (se7enxweb/exponential#420 and #422): `prices`, `catalogue`, `basket`, `basketMerge`, `checkout` and `orders`
+ * (Exponential 6.0.15 or later, `rest.ini [ApiOperationSettings] EnabledSetList[]=commerce`): `prices`, `catalogue`, `basket`, `basketMerge`, `checkout` and `orders`
  * ({@link CONTRACT_PIECES} of the default client). The others are only in the GraphQL proposal: `basketTerms`
  * (a basket's country and currency), `shipping` (a choice of shipping methods), `receipts`, and B2B (`companies`,
- * `quotes`), which has no kernel PR; `trustedProxy` is a proposed key scope. A feature that needs a piece the site does
+ * `quotes`), which the kernel does not have; `trustedProxy` is a proposed key scope. A feature that needs a piece the site does
  * not offer throws {@link KernelPieceMissingError} naming it: {@link detectKernelPieces} reads a GraphQL schema, or the
  * application declares the pieces it knows the site has.
  */
@@ -14,7 +14,7 @@ import type { ExponentialClient } from '@exponentialcms/client';
 export const KERNEL_PIECES = {
   prices:
     'type Money { currency minor fractionDigits amount }; productPrice(contentId: Int!, currency: String, country: String, quantity: Int, options: [BasketOptionInput!]): ProductPrice; productPrices(contentIds: [Int!]!, currency: String, country: String): [ProductPrice!]!',
-  catalogue: 'commerce.products (GET /commerce/products of the API contract, #420): products below a node with their prices',
+  catalogue: 'commerce.products (GET /commerce/products of the API contract, feature set commerce): products below a node with their prices',
   basketTerms: 'basketSetCountry(token, country!), basketSetCurrency(token, currency!), basketCreate(currency, country): the country VAT is charged for and the currency of a basket (GraphQL proposal; the contract takes both from the shop settings)',
   receipts: 'orderByReceipt(receiptToken: String!): Order and the receiptToken of checkout (GraphQL proposal; not in the contract)',
   basket:
