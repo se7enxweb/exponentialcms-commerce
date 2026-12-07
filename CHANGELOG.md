@@ -71,3 +71,19 @@ to npm; everything since the start of the package is listed here.
 - Updated: docs/design.md: `BASKET_NOT_FOUND`, approval that fails closed in a currency without a limit, quotes that
   are accepted once, keep their quantities and expire until checkout, the BFF's session, limit and concurrency rules,
   and today's two-digit order-line rounding.
+- Updated: the README, the guides, the design document and the source comments say what a site needs: Exponential
+  6.0.15 or later with the feature set `commerce` switched on (`rest.ini [ApiOperationSettings]
+  EnabledSetList[]=commerce`), instead of naming kernel pull requests that are merged now. The operation names and
+  problem codes were checked against the kernel; docs/design.md also lists the kernel's 500 `internal` and 503
+  `unavailable` answers and what the BFF makes of them.
+- Updated: the README follows the package standard: install with the peer dependencies and their versions, a quick
+  start, the API reference, configuration and error tables, runtime compatibility, security, related packages and
+  documentation.
+- Added: `docs/api-reference.md`, generated from the TSDoc comments of every export of every entry point (`.`,
+  `./server`, `./react`, `./vue`) by `npm run docs:api`; every export has a summary and a type-checked example.
+  `npm run docs:check` fails when the reference and the source disagree or when a TypeScript block of the README or
+  docs/ does not compile.
+- Added: runtime cases (`test/runtime/cases.mjs`), run in CI in Node.js, Bun, Deno and workerd: the contract client
+  and the basket store with each runtime's own `fetch` (passed as an option, so a `fetch` that must not be called as a
+  method is covered), and the BFF with each runtime's `Request`, `Response`, streams and Web Crypto.
+- Updated: CI fails on a failing release gate (`gates-blocking: true`).
