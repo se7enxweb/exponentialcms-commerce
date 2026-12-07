@@ -6,7 +6,21 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BasketState, BasketStore } from './store.js';
 
-/** What {@link useBasket} returns: the state and the store's actions. */
+/**
+ * What {@link useBasket} returns: the state and the store's actions.
+ *
+ * @example
+ * ```ts
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ * import { useBasket, type ReactBasket } from '@exponentialcms/commerce/react';
+ *
+ * const store = createBasketStore();
+ * export function useItemCount(): number {
+ *   const basket: ReactBasket = useBasket(store);
+ *   return basket.basket?.itemCount ?? 0;
+ * }
+ * ```
+ */
 export type ReactBasket = BasketState & { store: BasketStore };
 
 /**
@@ -26,6 +40,20 @@ export type ReactBasket = BasketState & { store: BasketStore };
  *
  * export function BuyButton({ contentId }: { contentId: number }) {
  *   return <button onClick={() => void store.addItem(contentId)}>Add to basket</button>;
+ * }
+ * ```
+ *
+ * Without JSX or a single-file component:
+ *
+ * ```ts
+ * import { createElement } from 'react';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ * import { useBasket } from '@exponentialcms/commerce/react';
+ *
+ * const store = createBasketStore();
+ * export function ItemCount() {
+ *   const { basket } = useBasket(store);
+ *   return createElement('span', null, String(basket?.itemCount ?? 0));
  * }
  * ```
  */

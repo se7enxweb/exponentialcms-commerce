@@ -23,18 +23,67 @@ import { KernelPieceMissingError, requireKernelPiece, type KernelPieceName, type
 import { cleanFloat, equalsMoney, multiplyMoney, parseDecimal, parseMoney, subtractMoney, sumMoney, toDecimal, type Money } from './money.js';
 import type { Basket, BasketItem, BasketOptionInput, CheckoutResult, Order, OrderItem, OrderList, OrderStatus, OrderSummary, ProductPrice, ShippingMethod, VatLineValue } from './types.js';
 
-/** The pieces the contract's feature set `commerce` offers. */
+/**
+ * The pieces the contract's feature set `commerce` offers.
+ *
+ * @example
+ * ```ts
+ * import { CONTRACT_PIECES } from '@exponentialcms/commerce';
+ *
+ * CONTRACT_PIECES.has('basket');    // true
+ * CONTRACT_PIECES.has('companies'); // false: B2B is the GraphQL proposal's
+ * ```
+ */
 export const CONTRACT_PIECES: KernelPieces = new Set<KernelPieceName>(['prices', 'catalogue', 'basket', 'basketMerge', 'checkout', 'orders']);
 
-/** The request header of a basket token (expApiBasket::HEADER). */
+/**
+ * The request header of a basket token (expApiBasket::HEADER).
+ *
+ * @example
+ * ```ts
+ * import { BASKET_HEADER } from '@exponentialcms/commerce';
+ *
+ * declare const token: string; // the token commerce.basket.create answered
+ * const response = await fetch('https://www.example.com/api/content/v1/commerce/basket', { headers: { [BASKET_HEADER]: token } });
+ * ```
+ */
 export const BASKET_HEADER = 'X-Exponential-Basket';
 
-/** Something that gives the headers of a request: an `AuthStrategy` of @exponentialcms/client (a user's OAuth token). */
+/**
+ * Something that gives the headers of a request: an `AuthStrategy` of @exponentialcms/client (a user's OAuth token).
+ *
+ * @example
+ * ```ts
+ * import type { HeaderSource } from '@exponentialcms/commerce';
+ * import { createCommerceClient } from '@exponentialcms/commerce';
+ *
+ * // a signed-in user's OAuth token (session: the visitor's session of your application)
+ * const auth: HeaderSource = { headers: () => ({ Authorization: 'Bearer ' + session.accessToken }) };
+ * const userShop = createCommerceClient({ baseUrl: 'https://www.example.com', auth });
+ * await userShop.orders();
+ * ```
+ */
 export interface HeaderSource {
   headers(): Promise<Record<string, string>> | Record<string, string>;
 }
 
-/** Options of {@link createCommerceClient}. */
+/**
+ * Options of {@link createCommerceClient}.
+ *
+ * @example
+ * ```ts
+ * import type { CommerceClientOptions } from '@exponentialcms/commerce';
+ * import { createCommerceClient } from '@exponentialcms/commerce';
+ *
+ * const options: CommerceClientOptions = {
+ *   baseUrl: 'https://www.example.com',
+ *   siteaccess: 'eng',
+ *   paymentHosts: ['checkout.stripe.com'],
+ *   currency: 'EUR',
+ * };
+ * const shop = createCommerceClient(options);
+ * ```
+ */
 export interface CommerceClientOptions {
   /** The site (https://www.example.com) or its API (https://www.example.com/api/content/v1). */
   baseUrl: string;

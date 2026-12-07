@@ -4,7 +4,19 @@
  * and round like the kernel, but with exact decimal arithmetic.
  */
 
-/** An amount of money in the minor unit of its currency: `{ currency: 'EUR', minor: 1999, fractionDigits: 2 }` is 19.99 EUR. */
+/**
+ * An amount of money in the minor unit of its currency: `{ currency: 'EUR', minor: 1999, fractionDigits: 2 }` is 19.99 EUR.
+ *
+ * @example
+ * ```ts
+ * import type { Money } from '@exponentialcms/commerce';
+ * import { formatMoney, toDecimal } from '@exponentialcms/commerce';
+ *
+ * const price: Money = { currency: 'EUR', minor: 1999, fractionDigits: 2 };
+ * toDecimal(price);            // '19.99'
+ * formatMoney(price, 'en-US'); // '€19.99'
+ * ```
+ */
 export interface Money {
   /** ISO 4217 code, upper case. */
   readonly currency: string;
@@ -14,12 +26,33 @@ export interface Money {
   readonly fractionDigits: number;
 }
 
-/** How a value is rounded: the kernel's `[MathSettings] RoundingType` (none, round, ceil, floor). */
+/**
+ * How a value is rounded: the kernel's `[MathSettings] RoundingType` (none, round, ceil, floor).
+ *
+ * @example
+ * ```ts
+ * import type { RoundingType } from '@exponentialcms/commerce';
+ * import { parseMoney } from '@exponentialcms/commerce';
+ *
+ * const type: RoundingType = 'ceil';
+ * parseMoney('1.001', 'EUR', { type }); // 1.01 EUR
+ * ```
+ */
 export type RoundingType = 'none' | 'round' | 'ceil' | 'floor';
 
 /**
  * The kernel's rounding settings: `RoundingType`, `RoundingPrecision` (digits kept) and `RoundingTarget` (forces the
  * last digits: precision 2 and target 5 make 89.468543 into 89.45, target 99 into 89.99; false: none).
+ *
+ * @example
+ * ```ts
+ * import type { RoundingOptions } from '@exponentialcms/commerce';
+ * import { kernelRound } from '@exponentialcms/commerce';
+ *
+ * // shop.ini [MathSettings] RoundingType=round, RoundingPrecision=2, RoundingTarget=5
+ * const settings: RoundingOptions = { type: 'round', precision: 2, target: 5 };
+ * kernelRound('89.468543', settings); // '89.45'
+ * ```
  */
 export interface RoundingOptions {
   type?: RoundingType;
@@ -27,7 +60,18 @@ export interface RoundingOptions {
   target?: string | number | false;
 }
 
-/** An exact rational number n / d (d > 0). */
+/**
+ * An exact rational number n / d (d > 0).
+ *
+ * @example
+ * ```ts
+ * import type { Ratio } from '@exponentialcms/commerce';
+ * import { multiplyMoney, parseMoney } from '@exponentialcms/commerce';
+ *
+ * const third: Ratio = { n: 1n, d: 3n };
+ * multiplyMoney(parseMoney('10', 'EUR'), third); // 3.33 EUR, rounded once
+ * ```
+ */
 export interface Ratio {
   n: bigint;
   d: bigint;
@@ -210,7 +254,16 @@ export function toDecimal(value: Money): string {
   return `${negative ? '-' : ''}${whole}${fraction}`;
 }
 
-/** The amount as an exact ratio. */
+/**
+ * The amount as an exact ratio.
+ *
+ * @example
+ * ```ts
+ * import { moneyRatio, parseMoney } from '@exponentialcms/commerce';
+ *
+ * moneyRatio(parseMoney('19.99', 'EUR')); // { n: 1999n, d: 100n }
+ * ```
+ */
 export function moneyRatio(value: Money): Ratio {
   return { n: BigInt(value.minor), d: 10n ** BigInt(value.fractionDigits) };
 }

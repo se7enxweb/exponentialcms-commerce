@@ -5,7 +5,20 @@
  * same way on both.
  */
 
-/** A refusal of the shop. `code` is the contract's problem code (`basket_gone`, `checkout_running`, `invalid` ...). */
+/**
+ * A refusal of the shop. `code` is the contract's problem code (`basket_gone`, `checkout_running`, `invalid` ...).
+ *
+ * @example
+ * ```ts
+ * import { CommerceError } from '@exponentialcms/commerce';
+ *
+ * try {
+ *   await shop.addItem({ token: 'basket-token-from-your-store', nodeId: 61, quantity: 1 });
+ * } catch (error) {
+ *   if (error instanceof CommerceError) console.log(error.status, error.code, error.errors); // 409 'checkout_running' []
+ * }
+ * ```
+ */
 export class CommerceError extends Error {
   /** The HTTP status the site answered (the GraphQL proposal: the status of the code). */
   readonly status: number;
@@ -30,6 +43,17 @@ export class CommerceError extends Error {
  * The basket itself is gone: its token expired, was checked out or merged (`basket_gone`), is not valid any more
  * (`basket_token_invalid`, e.g. after the site's secret changed), or a change came without one
  * (`basket_token_required`). The only refusal on which a back end for front end may replace its token.
+ *
+ * @example
+ * ```ts
+ * import { BasketGoneError } from '@exponentialcms/commerce';
+ *
+ * try {
+ *   await shop.addItem({ token: 'basket-token-from-your-store', nodeId: 61 });
+ * } catch (error) {
+ *   if (error instanceof BasketGoneError) await shop.createBasket(); // and keep the new token
+ * }
+ * ```
  */
 export class BasketGoneError extends CommerceError {
   constructor(status: number, code: string, message: string, options: { cause?: unknown } = {}) {
@@ -38,7 +62,17 @@ export class BasketGoneError extends CommerceError {
   }
 }
 
-/** The codes of the contract that mean the basket is gone. */
+/**
+ * The codes of the contract that mean the basket is gone.
+ *
+ * @example
+ * ```ts
+ * import { BASKET_GONE_CODES } from '@exponentialcms/commerce';
+ *
+ * BASKET_GONE_CODES.has('basket_gone'); // true
+ * BASKET_GONE_CODES.has('not_found');   // false: a missing line or product is not a gone basket
+ * ```
+ */
 export const BASKET_GONE_CODES: ReadonlySet<string> = new Set(['basket_gone', 'basket_token_invalid', 'basket_token_required']);
 
 interface ProblemLike {

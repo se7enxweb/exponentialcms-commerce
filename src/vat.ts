@@ -5,7 +5,17 @@
 
 import { addMoney, money, moneyRatio, parseDecimal, roundRatio, sumMoney, subtractMoney, type Money, type Ratio, type RoundingType } from './money.js';
 
-/** A percentage as the kernel gives it (a float such as 19 or 7.7; -1: unknown, computed as 0). */
+/**
+ * A percentage as the kernel gives it (a float such as 19 or 7.7; -1: unknown, computed as 0).
+ *
+ * @example
+ * ```ts
+ * import type { Percent } from '@exponentialcms/commerce';
+ * import { vatForCountry } from '@exponentialcms/commerce';
+ *
+ * const vat: Percent = vatForCountry([{ country: '*', vatPercent: 19 }], 'DE'); // 19
+ * ```
+ */
 export type Percent = number;
 
 function percentRatio(percent: Percent): Ratio {
@@ -39,7 +49,18 @@ function toMoney(value: Ratio, like: Money, type: RoundingType, digits = like.fr
   return money(Number(roundRatio(value, digits, type)), like.currency, digits);
 }
 
-/** The terms of a price: its VAT, whether the stored amount includes it, and the buyer's discount. */
+/**
+ * The terms of a price: its VAT, whether the stored amount includes it, and the buyer's discount.
+ *
+ * @example
+ * ```ts
+ * import type { PriceTerms } from '@exponentialcms/commerce';
+ * import { parseMoney, priceWithVat } from '@exponentialcms/commerce';
+ *
+ * const terms: PriceTerms = { vatPercent: 19, vatIncluded: true, discountPercent: 10 };
+ * priceWithVat(parseMoney('119', 'EUR'), terms).grossDiscounted; // 107.10 EUR
+ * ```
+ */
 export interface PriceTerms {
   /** The VAT percentage (-1: unknown, computed as 0, as the kernel does). */
   vatPercent: Percent;
@@ -57,7 +78,18 @@ export interface PriceTerms {
   kernelOrderRounding?: boolean;
 }
 
-/** A unit price in all its forms, each rounded once from the exact value. */
+/**
+ * A unit price in all its forms, each rounded once from the exact value.
+ *
+ * @example
+ * ```ts
+ * import type { PriceBreakdown } from '@exponentialcms/commerce';
+ * import { parseMoney, priceWithVat, toDecimal } from '@exponentialcms/commerce';
+ *
+ * const price: PriceBreakdown = priceWithVat(parseMoney('100', 'EUR'), { vatPercent: 19, vatIncluded: false });
+ * toDecimal(price.gross); // '119.00'
+ * ```
+ */
 export interface PriceBreakdown {
   /** The stored amount. */
   price: Money;
@@ -109,7 +141,18 @@ export function priceWithVat(price: Money, terms: PriceTerms): PriceBreakdown {
   };
 }
 
-/** One line of a basket or an order. */
+/**
+ * One line of a basket or an order.
+ *
+ * @example
+ * ```ts
+ * import type { LineTotal } from '@exponentialcms/commerce';
+ * import { lineTotal, parseMoney, toDecimal } from '@exponentialcms/commerce';
+ *
+ * const line: LineTotal = lineTotal(parseMoney('19.99', 'EUR'), 3, { vatPercent: 19, vatIncluded: true });
+ * toDecimal(line.vat); // '9.58'
+ * ```
+ */
 export interface LineTotal {
   quantity: number;
   vatPercent: Percent;
@@ -150,7 +193,18 @@ export function lineTotal(unitPrice: Money, quantity: number, terms: PriceTerms)
   };
 }
 
-/** The VAT of one percentage over several lines. */
+/**
+ * The VAT of one percentage over several lines.
+ *
+ * @example
+ * ```ts
+ * import type { VatLine } from '@exponentialcms/commerce';
+ * import { lineTotal, parseMoney, vatLines } from '@exponentialcms/commerce';
+ *
+ * const lines = [lineTotal(parseMoney('10', 'EUR'), 2, { vatPercent: 19, vatIncluded: false })];
+ * const vat: VatLine[] = vatLines(lines); // one line per percentage
+ * ```
+ */
 export interface VatLine {
   percent: Percent;
   net: Money;
@@ -185,7 +239,19 @@ export function vatLines(lines: readonly Pick<LineTotal, 'vatPercent' | 'net' | 
   return [...groups.values()].sort((a, b) => a.percent - b.percent);
 }
 
-/** The totals of lines and a shipping cost. */
+/**
+ * The totals of lines and a shipping cost.
+ *
+ * @example
+ * ```ts
+ * import type { Totals } from '@exponentialcms/commerce';
+ * import { lineTotal, parseMoney, toDecimal, totals } from '@exponentialcms/commerce';
+ *
+ * const line = lineTotal(parseMoney('10', 'EUR'), 2, { vatPercent: 19, vatIncluded: false });
+ * const sum: Totals = totals([line], 'EUR');
+ * toDecimal(sum.totalGross); // '23.80'
+ * ```
+ */
 export interface Totals {
   subtotalNet: Money;
   subtotalGross: Money;
@@ -217,7 +283,22 @@ export function totals(lines: readonly Pick<LineTotal, 'vatPercent' | 'net' | 'g
   return { subtotalNet, subtotalGross, totalNet, totalGross, totalVat: subtractMoney(totalGross, totalNet), vat: vatLines(all) };
 }
 
-/** A VAT rule as `shop/vatrules` keeps it: a country (or `*`), product category ids (empty: any) and the VAT. */
+/**
+ * A VAT rule as `shop/vatrules` keeps it: a country (or `*`), product category ids (empty: any) and the VAT.
+ *
+ * @example
+ * ```ts
+ * import type { VatRule } from '@exponentialcms/commerce';
+ * import { vatForCountry } from '@exponentialcms/commerce';
+ *
+ * const rules: VatRule[] = [
+ *   { country: '*', vatPercent: 19, vatName: 'Standard' },
+ *   { country: 'AT', vatPercent: 20 },
+ *   { country: 'DE', categories: [3], vatPercent: 7, vatName: 'Reduced' },
+ * ];
+ * vatForCountry(rules, 'DE', 3); // 7
+ * ```
+ */
 export interface VatRule {
   country: string;
   categories?: readonly number[];

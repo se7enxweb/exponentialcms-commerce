@@ -5,7 +5,21 @@
 import { getCurrentScope, onScopeDispose, shallowRef, type ShallowRef } from 'vue';
 import type { BasketState, BasketStore } from './store.js';
 
-/** What {@link useBasket} returns: the state as a ref and the store. */
+/**
+ * What {@link useBasket} returns: the state as a ref and the store.
+ *
+ * @example
+ * ```ts
+ * import { effectScope } from 'vue';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ * import { useBasket, type VueBasket } from '@exponentialcms/commerce/vue';
+ *
+ * const scope = effectScope();
+ * const basket: VueBasket | undefined = scope.run(() => useBasket(createBasketStore()));
+ * console.log(basket?.state.value.basket?.itemCount);
+ * scope.stop();
+ * ```
+ */
 export interface VueBasket {
   state: Readonly<ShallowRef<BasketState>>;
   store: BasketStore;
@@ -24,8 +38,22 @@ export interface VueBasket {
  * </script>
  * <template>
  *   <span v-if="state.basket">{{ state.basket.itemCount }} items, {{ formatMoney(state.basket.totalGross, 'en-US') }}</span>
- *   <button @click="store.addItem(57)">Add</button>
+ *   <button \@click="store.addItem(57)">Add</button>
  * </template>
+ * ```
+ *
+ * In any effect scope:
+ *
+ * ```ts
+ * import { effectScope } from 'vue';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ * import { useBasket } from '@exponentialcms/commerce/vue';
+ *
+ * const scope = effectScope();
+ * const basket = scope.run(() => useBasket(createBasketStore({ endpoint: '/api/shop' })));
+ * await basket?.store.addItem(57);
+ * console.log(basket?.state.value.basket?.itemCount);
+ * scope.stop();
  * ```
  */
 export function useBasket(store: BasketStore): VueBasket {

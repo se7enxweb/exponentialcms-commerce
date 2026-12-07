@@ -39,7 +39,16 @@ const ORDER_SUMMARY = `id orderNr status statusId statusName created currency ap
 const QUOTE = `id status created validUntil note currency items { contentId name quantity unitNet { ${MONEY} } unitGross { ${MONEY} } } totalNet { ${MONEY} } totalGross { ${MONEY} }`;
 const COMPANY = `id name vatId role approvalLimit { ${MONEY} } priceList members { userId name role }`;
 
-/** The default largest quantity of one item (the proposed `[BasketSettings] MaxQuantity`). */
+/**
+ * The default largest quantity of one item (the proposed `[BasketSettings] MaxQuantity`).
+ *
+ * @example
+ * ```ts
+ * import { MAX_QUANTITY } from '@exponentialcms/commerce';
+ *
+ * const quantity = Math.min(Number('12'), MAX_QUANTITY); // the client refuses more before sending
+ * ```
+ */
 export const MAX_QUANTITY = 999;
 
 const CURRENCY = /^[A-Z]{3}$/;
@@ -47,7 +56,21 @@ const COUNTRY = /^[A-Z]{2}$/;
 const TOKEN = /^[A-Za-z0-9_-]{16,256}$/;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,128}$/;
 
-/** The server refused a checkout because the total changed since the customer saw it (`reason: PRICE_CHANGED`). */
+/**
+ * The server refused a checkout because the total changed since the customer saw it (`reason: PRICE_CHANGED`).
+ *
+ * @example
+ * ```ts
+ * import { PriceChangedError, formatMoney } from '@exponentialcms/commerce';
+ *
+ * try {
+ *   await shop.checkout({ token: 'basket-token-from-your-store', account, expectedTotal: '59.97' });
+ * } catch (error) {
+ *   if (error instanceof PriceChangedError && error.totalGross) console.log('New total:', formatMoney(error.totalGross, 'en-US'));
+ * }
+ * declare const account: import('@exponentialcms/commerce').CheckoutAccount;
+ * ```
+ */
 export class PriceChangedError extends Error {
   /** The new total, when the server answered it. */
   readonly totalGross: Money | undefined;
@@ -59,7 +82,19 @@ export class PriceChangedError extends Error {
   }
 }
 
-/** Options of {@link createGraphQLCommerceClient}. */
+/**
+ * Options of {@link createGraphQLCommerceClient}.
+ *
+ * @example
+ * ```ts
+ * import type { GraphQLCommerceClientOptions } from '@exponentialcms/commerce';
+ * import { createGraphQLCommerceClient } from '@exponentialcms/commerce';
+ *
+ * const options: GraphQLCommerceClientOptions = { client, pieces: new Set(['prices', 'companies', 'quotes']), maxQuantity: 50 };
+ * const b2b = createGraphQLCommerceClient(options);
+ * console.log(await b2b.company());
+ * ```
+ */
 export interface GraphQLCommerceClientOptions {
   /** The client to send with: anonymous (or a server key) for anonymous baskets, a user's token for theirs. */
   client: Pick<ExponentialClient, 'request'>;
@@ -73,7 +108,18 @@ export interface GraphQLCommerceClientOptions {
   headers?: Record<string, string>;
 }
 
-/** The basket a call works on: an anonymous basket's token, or none for the signed-in user's basket. */
+/**
+ * The basket a call works on: an anonymous basket's token, or none for the signed-in user's basket.
+ *
+ * @example
+ * ```ts
+ * import type { BasketRef } from '@exponentialcms/commerce';
+ * const anonymous: BasketRef = { token: 'basket-token-from-your-store' };
+ * const signedIn: BasketRef = {}; // the signed-in user's own basket
+ * await shop.basket(anonymous);
+ * await shop.basket(signedIn);
+ * ```
+ */
 export interface BasketRef {
   token?: string | undefined;
 }
@@ -81,10 +127,29 @@ export interface BasketRef {
 /**
  * A product: its content id, or its node (the API contract addresses products by node; with a content id only, the
  * contract client looks up the main node). The GraphQL proposal needs the content id.
+ *
+ * @example
+ * ```ts
+ * import type { ProductRef } from '@exponentialcms/commerce';
+ * const byNode: ProductRef = { nodeId: 61 };
+ * const byContent: ProductRef = { contentId: 57 };
+ * await shop.productPrice(byNode);
+ * await shop.productPrice(byContent);
+ * ```
  */
 export type ProductRef = { contentId: number; nodeId?: number | undefined } | { nodeId: number; contentId?: number | undefined };
 
-/** A product of a list (`products`, the API contract's commerce.products). */
+/**
+ * A product of a list (`products`, the API contract's commerce.products).
+ *
+ * @example
+ * ```ts
+ * import type { ProductListItem } from '@exponentialcms/commerce';
+ * const { nodes } = await shop.products({ parentNodeId: 60, limit: 12 });
+ * const first: ProductListItem | undefined = nodes[0];
+ * console.log(first?.name, first?.price?.unitGross);
+ * ```
+ */
 export interface ProductListItem {
   nodeId: number;
   contentId: number;
@@ -96,7 +161,20 @@ export interface ProductListItem {
   price: ProductPrice | null;
 }
 
-/** The shop: over the API contract ({@link createCommerceClient}) or the GraphQL proposal ({@link createGraphQLCommerceClient}). */
+/**
+ * The shop: over the API contract ({@link createCommerceClient}) or the GraphQL proposal ({@link createGraphQLCommerceClient}).
+ *
+ * @example
+ * ```ts
+ * import type { CommerceClient } from '@exponentialcms/commerce';
+ * import { createCommerceClient, formatMoney } from '@exponentialcms/commerce';
+ *
+ * const shop: CommerceClient = createCommerceClient({ baseUrl: 'https://www.example.com' });
+ * const { basket, token } = await shop.createBasket();
+ * const next = await shop.addItem({ token: token ?? undefined, nodeId: 61, quantity: 2 });
+ * console.log(basket.itemCount, formatMoney(next.totalGross, 'en-US'));
+ * ```
+ */
 export interface CommerceClient {
   readonly pieces: KernelPieces | undefined;
   /**

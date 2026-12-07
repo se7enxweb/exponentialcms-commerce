@@ -10,7 +10,26 @@ import { commerceErrorOf, isBasketGone, type CommerceError } from './errors.js';
 import { KernelPieceMissingError } from './kernel.js';
 import type { Basket, CheckoutAccount } from './types.js';
 
-/** Where the BFF keeps basket tokens, by the browser's opaque session id. */
+/**
+ * Where the BFF keeps basket tokens, by the browser's opaque session id.
+ *
+ * @example
+ * ```ts
+ * import type { BasketTokenStore } from '@exponentialcms/commerce/server';
+ *
+ * // a store shared by several instances (here a Map; use Redis or a database with TTL)
+ * const kept = new Map<string, string>();
+ * const store: BasketTokenStore = {
+ *   get: (sessionId) => kept.get(sessionId),
+ *   set: (sessionId, token) => {
+ *     kept.set(sessionId, token);
+ *   },
+ *   delete: (sessionId) => {
+ *     kept.delete(sessionId);
+ *   },
+ * };
+ * ```
+ */
 export interface BasketTokenStore {
   get(sessionId: string): Promise<string | undefined> | string | undefined;
   /**
@@ -21,7 +40,22 @@ export interface BasketTokenStore {
   delete(sessionId: string): Promise<void> | void;
 }
 
-/** The store is full and will not push out other clients' baskets (the BFF answers 503). */
+/**
+ * The store is full and will not push out other clients' baskets (the BFF answers 503).
+ *
+ * @example
+ * ```ts
+ * import { BasketStoreFullError, memoryBasketStore } from '@exponentialcms/commerce/server';
+ *
+ * const store = memoryBasketStore({ maxEntries: 1 });
+ * store.set('first-session', 'token-one', 3600, 'client-a');
+ * try {
+ *   store.set('second-session', 'token-two', 3600, 'client-b');
+ * } catch (error) {
+ *   console.log(error instanceof BasketStoreFullError); // true: the BFF answers 503 busy
+ * }
+ * ```
+ */
 export class BasketStoreFullError extends Error {
   constructor() {
     super('the basket store is full');
@@ -77,7 +111,23 @@ export function memoryBasketStore(options: { maxEntries?: number; maxPerOwner?: 
   };
 }
 
-/** Requests per client and minute the handler accepts (in memory, per instance). */
+/**
+ * Requests per client and minute the handler accepts (in memory, per instance).
+ *
+ * @example
+ * ```ts
+ * import { createCommerceClient } from '@exponentialcms/commerce';
+ * import { createCommerceHandler, memoryBasketStore, type CommerceRateLimits } from '@exponentialcms/commerce/server';
+ *
+ * const rateLimits: CommerceRateLimits = { basketsPerMinute: 5, requestsPerMinute: 60 };
+ * const handler = createCommerceHandler({
+ *   commerce: createCommerceClient({ baseUrl: 'https://www.example.com' }),
+ *   store: memoryBasketStore(),
+ *   rateLimits,
+ *   clientAddress: (request) => request.headers.get('x-real-ip') ?? undefined,
+ * });
+ * ```
+ */
 export interface CommerceRateLimits {
   /** New baskets per client and minute (default 10). */
   basketsPerMinute?: number;
@@ -87,7 +137,24 @@ export interface CommerceRateLimits {
   maxClients?: number;
 }
 
-/** Options of {@link createCommerceHandler}. */
+/**
+ * Options of {@link createCommerceHandler}.
+ *
+ * @example
+ * ```ts
+ * import { createCommerceClient } from '@exponentialcms/commerce';
+ * import { createCommerceHandler, memoryBasketStore, type CommerceHandlerOptions } from '@exponentialcms/commerce/server';
+ *
+ * const options: CommerceHandlerOptions = {
+ *   commerce: createCommerceClient({ baseUrl: 'https://www.example.com' }),
+ *   store: memoryBasketStore(),
+ *   basePath: '/api/shop',
+ *   allowedOrigins: ['https://shop.example.com'],
+ *   onError: (error) => console.error('shop', error),
+ * };
+ * const handler = createCommerceHandler(options);
+ * ```
+ */
 export interface CommerceHandlerOptions {
   /** The shop client for anonymous baskets (the BFF's own client: anonymous, or a server key). */
   commerce: CommerceClient;

@@ -10,7 +10,16 @@
 
 import type { ExponentialClient } from '@exponentialcms/client';
 
-/** The pieces, with the API of each (the contract's operation, or the proposed GraphQL field). */
+/**
+ * The pieces, with the API of each (the contract's operation, or the proposed GraphQL field).
+ *
+ * @example
+ * ```ts
+ * import { KERNEL_PIECES } from '@exponentialcms/commerce';
+ *
+ * console.log(KERNEL_PIECES.catalogue); // what the piece is, and the API that offers it
+ * ```
+ */
 export const KERNEL_PIECES = {
   prices:
     'type Money { currency minor fractionDigits amount }; productPrice(contentId: Int!, currency: String, country: String, quantity: Int, options: [BasketOptionInput!]): ProductPrice; productPrices(contentIds: [Int!]!, currency: String, country: String): [ProductPrice!]!',
@@ -29,10 +38,32 @@ export const KERNEL_PIECES = {
   trustedProxy: 'a key scope shop:proxy that lets a server-side basket handler pass the visitor address (X-Forwarded-For) for the per-caller limits',
 } as const;
 
-/** The name of a missing kernel piece. */
+/**
+ * The name of a missing kernel piece.
+ *
+ * @example
+ * ```ts
+ * import type { KernelPieceName } from '@exponentialcms/commerce';
+ * import { KERNEL_PIECES } from '@exponentialcms/commerce';
+ *
+ * const piece: KernelPieceName = 'quotes';
+ * console.log(KERNEL_PIECES[piece]);
+ * ```
+ */
 export type KernelPieceName = keyof typeof KERNEL_PIECES;
 
-/** The pieces a site offers (from {@link detectKernelPieces}, or declared by hand once the kernel ships one). */
+/**
+ * The pieces a site offers (from {@link detectKernelPieces}, or declared by hand once the kernel ships one).
+ *
+ * @example
+ * ```ts
+ * import type { KernelPieces } from '@exponentialcms/commerce';
+ * import { requireKernelPiece } from '@exponentialcms/commerce';
+ *
+ * const pieces: KernelPieces = new Set(['prices', 'basket']);
+ * requireKernelPiece(pieces, 'prices', 'Showing prices'); // passes
+ * ```
+ */
 export type KernelPieces = ReadonlySet<KernelPieceName>;
 
 /**

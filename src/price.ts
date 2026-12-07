@@ -7,7 +7,18 @@
 import { parseMoney, addMoney, type Money } from './money.js';
 import { priceWithVat, vatForCountry, type Percent, type PriceBreakdown, type VatRule } from './vat.js';
 
-/** The GraphQL value of an `ezprice` field (`Price`). */
+/**
+ * The GraphQL value of an `ezprice` field (`Price`).
+ *
+ * @example
+ * ```ts
+ * import type { PriceValue } from '@exponentialcms/commerce';
+ * import { readPrice } from '@exponentialcms/commerce';
+ *
+ * const value: PriceValue = { price: 119, incVat: 119, exVat: 100, vatPercent: 19 };
+ * readPrice(value, 'EUR')?.net; // 100.00 EUR
+ * ```
+ */
 export interface PriceValue {
   price: number | null;
   incVat: number | null;
@@ -15,21 +26,54 @@ export interface PriceValue {
   vatPercent: number | null;
 }
 
-/** One price of an `ezmultiprice` field (`CurrencyPrice`): type 1 custom (entered), 2 auto (converted). */
+/**
+ * One price of an `ezmultiprice` field (`CurrencyPrice`): type 1 custom (entered), 2 auto (converted).
+ *
+ * @example
+ * ```ts
+ * import type { CurrencyPriceValue } from '@exponentialcms/commerce';
+ * import { readMultiPrice } from '@exponentialcms/commerce';
+ *
+ * const values: CurrencyPriceValue[] = [{ currency: 'EUR', value: 19.9, type: 1 }, { currency: 'USD', value: 21.5, type: 2 }];
+ * readMultiPrice(values, 'EUR'); // 19.90 EUR
+ * ```
+ */
 export interface CurrencyPriceValue {
   currency: string;
   value: number | null;
   type: number | null;
 }
 
-/** An option of an `ezoption`/`ezmultioption` field with the price it adds. */
+/**
+ * An option of an `ezoption`/`ezmultioption` field with the price it adds.
+ *
+ * @example
+ * ```ts
+ * import type { OptionValue } from '@exponentialcms/commerce';
+ * import { parseMoney, priceWithOptions } from '@exponentialcms/commerce';
+ *
+ * const sizes: OptionValue[] = [{ id: 1, value: 'Small', additionalPrice: 0 }, { id: 2, value: 'Large', additionalPrice: 1.5 }];
+ * priceWithOptions(parseMoney('10', 'EUR'), sizes, [2]); // 11.50 EUR
+ * ```
+ */
 export interface OptionValue {
   id: number | null;
   value?: string | null;
   additionalPrice: number | null;
 }
 
-/** A price read from a field. */
+/**
+ * A price read from a field.
+ *
+ * @example
+ * ```ts
+ * import type { ProductPriceInfo } from '@exponentialcms/commerce';
+ * import { readPrice, toDecimal } from '@exponentialcms/commerce';
+ *
+ * const info: ProductPriceInfo | undefined = readPrice({ price: 100, incVat: 119, exVat: 100, vatPercent: 19 }, 'EUR');
+ * if (info) console.log(toDecimal(info.gross), info.vatIncluded); // '119.00' false
+ * ```
+ */
 export interface ProductPriceInfo {
   currency: string;
   /** The amount stored in the field. */

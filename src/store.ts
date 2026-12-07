@@ -7,7 +7,20 @@
 import { toDecimal } from './money.js';
 import type { Basket, BasketOptionInput, CheckoutAccount, CheckoutResult, ShippingMethod } from './types.js';
 
-/** The state of a {@link BasketStore}. */
+/**
+ * The state of a {@link BasketStore}.
+ *
+ * @example
+ * ```ts
+ * import type { BasketState } from '@exponentialcms/commerce';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ *
+ * const store = createBasketStore();
+ * const state: BasketState = await store.load();
+ * if (state.error) console.log('basket error', state.error);
+ * else console.log(state.basket?.itemCount ?? 0);
+ * ```
+ */
 export interface BasketState {
   basket: Basket | null;
   /** Read once from the server. */
@@ -18,7 +31,20 @@ export interface BasketState {
   error: string | null;
 }
 
-/** A basket store: subscribe for changes, read the state, change the basket. */
+/**
+ * A basket store: subscribe for changes, read the state, change the basket.
+ *
+ * @example
+ * ```ts
+ * import type { BasketStore } from '@exponentialcms/commerce';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ *
+ * const store: BasketStore = createBasketStore({ endpoint: '/api/shop' });
+ * const stop = store.subscribe(() => console.log(store.getSnapshot().pending));
+ * await store.addItem(57, 1);
+ * stop();
+ * ```
+ */
 export interface BasketStore {
   getSnapshot(): BasketState;
   subscribe(listener: () => void): () => void;
@@ -38,7 +64,18 @@ export interface BasketStore {
   checkout(account: CheckoutAccount, idempotencyKey?: string): Promise<CheckoutResult>;
 }
 
-/** Options of {@link createBasketStore}. */
+/**
+ * Options of {@link createBasketStore}.
+ *
+ * @example
+ * ```ts
+ * import type { BasketStoreOptions } from '@exponentialcms/commerce';
+ * import { createBasketStore } from '@exponentialcms/commerce';
+ *
+ * const options: BasketStoreOptions = { endpoint: '/shop-api', fetch: (input, init) => fetch(input, init) };
+ * const store = createBasketStore(options);
+ * ```
+ */
 export interface BasketStoreOptions {
   /** The BFF's base path (default /api/shop). */
   endpoint?: string;
@@ -46,7 +83,22 @@ export interface BasketStoreOptions {
   fetch?: (input: string, init: RequestInit) => Promise<Response>;
 }
 
-/** An answer of the BFF that was not a success. */
+/**
+ * An answer of the BFF that was not a success.
+ *
+ * @example
+ * ```ts
+ * import { BasketRequestError, createBasketStore } from '@exponentialcms/commerce';
+ *
+ * const store = createBasketStore();
+ * try {
+ *   await store.checkout(account);
+ * } catch (error) {
+ *   if (error instanceof BasketRequestError) console.log(error.status, error.code); // 409 'price_changed'
+ * }
+ * declare const account: import('@exponentialcms/commerce').CheckoutAccount;
+ * ```
+ */
 export class BasketRequestError extends Error {
   constructor(
     readonly status: number,
