@@ -20,9 +20,6 @@ never sends one.
 
 ## Install
 
-> Not on npm yet: until the first release, install from GitHub with
-> `npm i github:se7enxweb/exponentialcms-commerce github:se7enxweb/exponentialcms-api github:se7enxweb/exponentialcms-client`.
-
 ```bash
 npm i @exponentialcms/commerce @exponentialcms/api @exponentialcms/client
 ```
