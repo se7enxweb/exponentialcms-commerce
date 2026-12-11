@@ -117,9 +117,9 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@exponentialcms/api": "^1.0.2",
+    "@exponentialcms/api": "^1.0.3",
     "@exponentialcms/client": "^1.0.2",
-    "@exponentialcms/mock": "^1.0.2",
+    "@exponentialcms/mock": "^1.0.3",
     "@types/node": "20.19.43",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

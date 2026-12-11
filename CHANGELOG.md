@@ -1,9 +1,16 @@
 # Changelog
 
-## 1.0.2 (2026-12-09)
+## 1.0.2 (2026-12-10)
 
 The first release on npm. The GitHub tag v1.0.0 marks an earlier state of this work and was never published
 to npm; everything since the start of the package is listed here.
+
+- Updated: Tested against @exponentialcms/api 1.0.3 and @exponentialcms/mock 1.0.3. The contract test checks every
+  answer of the mock against the reference document, so it needs api 1.0.3 for `403 insufficient_scope`, which a
+  read-only API key gets from `POST /commerce/basket/lines`. api 1.0.2 left that code out because of an Exponential
+  kernel fault, fixed in se7enxweb/exponential#555. It also needs mock 1.0.3 for the `count` of wish-list items.
+  Published without npm provenance, because GitHub-hosted CI is stalled. The package was built from the tag and
+  staged with `npm stage publish --provenance=false`.
 
 - Updated: The license expression is `MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later`, in that order everywhere.
   LICENSING.md explains the choice, the texts are in the root (LICENSE-*) and in LICENSES/ with REUSE.toml, so
