@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/commerce",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "The shop of an Exponential site for any front end: exact money with the kernel's rounding, VAT per country, prices of ezprice and ezmultiprice fields, products, a basket, checkout to the payment provider's page and orders over the kernel's API contract (feature set commerce), business customers over the proposed GraphQL API, a back end for front end that keeps the basket token on the server and never trusts client totals, and React and Vue hooks.",
   "keywords": [
     "exponential",
